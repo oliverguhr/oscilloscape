@@ -1,0 +1,762 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oscilloscape</title>
+<style>
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: #000;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  canvas {
+    display: block;
+    width: 100vw;
+    height: 100vh;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  html.playing,
+  html.playing body,
+  html.playing canvas,
+  html.playing canvas:active,
+  html.playing canvas:focus {
+    cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'/%3E") 0 0, none !important;
+  }
+</style>
+</head>
+<body>
+<canvas id="screen"></canvas>
+<script>
+"use strict";
+/*
+ * Oscilloscape — minimal wireframe vector scroller.
+ * Black & white line-art on a CRT. No fonts. Plain 2D canvas, no libraries.
+ * Port of oscilloscape.py — same rules, same structure (see its docstring).
+ *
+ * Controls: mouse / touch = move ship, space or hold mouse button / finger = fire,
+ *           arrow keys = fine-tune, p = pause, r = restart after game over,
+ *           f = toggle fullscreen.
+ *
+ * Rendering: the playfield dynamically expands from a 480x640 baseline so it
+ * always fills the full viewport width and height with uniform scaling (no
+ * letterboxing or stretching). The canvas is sized to real device pixels so
+ * lines stay sharp at any resolution.
+ */
+
+// --- Config ---
+const BASE_W = 480, BASE_H = 640; // minimum logical playfield; expands to fill viewport
+let W = BASE_W, H = BASE_H;       // live logical playfield dimensions
+const FPS = 60;              // logic runs in fixed 1/60 s steps
+const BLACK = "#000";
+const WHITE = "#fff";
+const GRAY = "rgb(100,100,100)";
+const GREEN = "rgb(0,255,100)";  // power-ups only (breaks the monochrome rule on purpose)
+
+// Player
+const P_SPEED = 3;
+const P_FIRE_CD = 7;         // frames between shots
+const P_HEALTH_MAX = 5;
+const WEAPON_MAX = 4;
+
+// Bullets
+const B_SPEED = 8;
+const B_SIZE = 6;
+const R_SPEED = 5;           // rocket speed
+
+// Enemy defs
+const ENEMY_TYPES = {
+  drone:   { w: 8,  h: 8,  hp: 1, score: 100 },
+  sweeper: { w: 12, h: 8,  hp: 2, score: 200 },
+  heavy:   { w: 16, h: 12, hp: 4, score: 500 },
+};
+
+
+// --- Helpers ---
+
+const canvas = document.getElementById("screen");
+const ctx = canvas.getContext("2d");
+
+const uniform = (a, b) => a + Math.random() * (b - a);
+const randint = (a, b) => a + Math.floor(Math.random() * (b - a + 1));  // inclusive, like Python
+const gray = (v) => { v = Math.trunc(v); return `rgb(${v},${v},${v})`; };
+const remove = (list, x) => { const i = list.indexOf(x); if (i >= 0) list.splice(i, 1); };
+
+function line(x1, y1, x2, y2, color = WHITE, width = 1) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+}
+
+function polygon(pts, color = WHITE) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (const [x, y] of pts.slice(1)) ctx.lineTo(x, y);
+  ctx.closePath();
+  ctx.stroke();
+}
+
+function rect(x, y, w, h, color = WHITE) {
+  ctx.fillStyle = color;
+  ctx.fillRect(x, y, w, h);
+}
+
+function circle(x, y, r, color = WHITE) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.stroke();
+}
+
+
+// --- Draw functions ---
+
+function drawPlayer(x, y, flash = false) {
+  // Wireframe fighter triangle; blinks while invincible
+  if (flash && Math.floor(performance.now() / 100) % 2) return;
+  polygon([[x, y - 10], [x - 8, y + 8], [x + 8, y + 8]]);
+  line(x, y - 4, x, y + 4);  // cockpit
+}
+
+function drawBullet(x, y, kind = "laser", t = 0) {
+  // Thin vertical line; rockets get a flickering tail
+  if (kind === "rocket") {
+    line(x, y, x, y + 8);
+    if (Math.floor(t / 3) % 2) {
+      line(x, y + 8, x - 2, y + 12);
+      line(x, y + 8, x + 2, y + 12);
+    } else {
+      line(x, y + 8, x, y + 12);
+    }
+  } else {
+    line(x, y, x, y + B_SIZE);
+  }
+}
+
+function drawDrone(x, y) {
+  // Small diamond
+  polygon([[x, y - 4], [x + 4, y], [x, y + 4], [x - 4, y]]);
+}
+
+function drawSweeper(x, y) {
+  // Wide V shape
+  line(x - 6, y + 3, x, y - 4);
+  line(x, y - 4, x + 6, y + 3);
+  line(x - 4, y + 1, x + 4, y + 1);
+}
+
+function drawHeavy(x, y) {
+  // Hexagon with inner line
+  polygon([[x, y - 6], [x + 8, y - 3], [x + 8, y + 3],
+           [x, y + 6], [x - 8, y + 3], [x - 8, y - 3]]);
+  line(x - 6, y, x + 6, y);
+}
+
+const ENEMY_DRAW = { drone: drawDrone, sweeper: drawSweeper, heavy: drawHeavy };
+
+function drawParticle(p) {
+  const a = p.life / p.maxLife;
+  const sz = Math.max(1, Math.trunc(a * p.size));
+  rect(Math.trunc(p.x), Math.trunc(p.y), sz, sz, gray(255 * a));
+}
+
+function drawHealth(x, y, hp, maxHp) {
+  // Small triangles for health
+  for (let i = 0; i < maxHp; i++) {
+    const filled = i < hp;
+    const color = filled ? WHITE : GRAY;
+    const tx = x + i * 11;
+    polygon([[tx, y - 4], [tx + 5, y + 3], [tx - 5, y + 3]], color);
+    if (filled) line(tx, y, tx + 3, y + 2, color);
+  }
+}
+
+function drawScoreBars(score, x, y) {
+  // Score as vertical bars, 1 bar per 200 points
+  const bars = Math.min(Math.floor(score / 200), 20);
+  for (let i = 0; i < bars; i++) line(x + i * 6, y, x + i * 6, y + 6);
+}
+
+function drawWaveIndicator(wave, x, y) {
+  // Small dots for wave number
+  for (let i = 0; i < Math.min(wave, 12); i++) rect(x + i * 4, y, 2, 2);
+}
+
+function drawPowerup(x, y, t) {
+  // Spinning square with a pixel core
+  const pts = [];
+  for (let k = 0; k < 4; k++) {
+    const ang = t * 0.08 + k * Math.PI / 2;
+    pts.push([x + 5 * Math.cos(ang), y + 5 * Math.sin(ang)]);
+  }
+  polygon(pts, GREEN);
+  rect(x - 1, y - 1, 2, 2, GREEN);
+}
+
+function drawWeaponLevel(level, x, y) {
+  // Ticks, one per weapon tier
+  for (let i = 0; i < WEAPON_MAX; i++) {
+    line(x + i * 6, y, x + i * 6, y - 3 - i * 2, i < level ? WHITE : GRAY);
+  }
+}
+
+function drawRing(r) {
+  // Fading shockwave circle
+  circle(r.x, r.y, Math.max(1, Math.trunc(r.r)), gray(255 * r.life / r.maxLife));
+}
+
+function drawGameOver(score, wave, t) {
+  const cx = W / 2, cy = H / 2;
+
+  // Overlay lines
+  for (let i = 0; i < H; i += 8) line(0, i, W, i, GRAY);
+
+  // Pulsing X mark
+  const arm = 30;
+  const pulse = Math.trunc(1 + 0.5 * Math.sin(t * 0.05));
+  line(cx - arm, cy - arm, cx + arm, cy + arm, WHITE, 1 + pulse);
+  line(cx + arm, cy - arm, cx - arm, cy + arm, WHITE, 1 + pulse);
+
+  drawScoreBars(score, cx - 60, cy + 40);
+  drawWaveIndicator(wave, cx - 24, cy + 56);
+
+  // Blinking restart indicator (two vertical bars)
+  if (t % 60 < 40) {
+    line(cx - 8, cy + 70, cx - 8, cy + 80);
+    line(cx + 8, cy + 70, cx + 8, cy + 80);
+  }
+}
+
+function drawPause() {
+  const cx = W / 2, cy = H / 2;
+  line(cx - 20, cy - 15, cx - 20, cy + 15, WHITE, 2);
+  line(cx + 20, cy - 15, cx + 20, cy + 15, WHITE, 2);
+}
+
+
+// --- Entities ---
+
+class Star {
+  constructor(layer) {
+    this.layer = layer;
+    this.x = uniform(0, W);
+    this.y = uniform(0, H);
+    this.speed = layer * 0.8 + uniform(0, 0.3);
+    this.size = 1;
+  }
+
+  update() {
+    this.y += this.speed;
+    if (this.y > H) {
+      this.y = 0;
+      this.x = uniform(0, W);
+    }
+  }
+}
+
+class Bullet {
+  constructor(x, y, vx = 0, kind = "laser") {
+    this.x = x;
+    this.y = y;
+    this.vx = vx;
+    this.kind = kind;
+  }
+
+  update(enemies, particles) {
+    this.x += this.vx;
+    this.y -= this.kind === "laser" ? B_SPEED : R_SPEED;
+    if (this.kind === "rocket") {
+      // Steer towards the nearest enemy ahead
+      let target = null, best = 1e9;
+      for (const e of enemies) {
+        if (e.y < this.y) {
+          const d = Math.abs(e.x - this.x) + (this.y - e.y);
+          if (d < best) { best = d; target = e; }
+        }
+      }
+      if (target) {
+        const want = Math.max(-1.5, Math.min(1.5, (target.x - this.x) * 0.08));
+        this.vx += (want - this.vx) * 0.15;
+      }
+      particles.push(new Particle(this.x, this.y + 8, 0.8, 10, 1));
+    }
+  }
+
+  alive() { return this.y > -20; }
+}
+
+class Enemy {
+  constructor(x, y, etype) {
+    this.x = x;
+    this.y = y;
+    this.etype = etype;
+    this.hp = ENEMY_TYPES[etype].hp;
+    this.phase = uniform(0, 6.28);
+  }
+
+  update() {
+    this.y += 0.5;
+    this.phase += 0.04;
+    if (this.etype === "sweeper") this.x += Math.sin(this.phase) * 1.5;
+    else if (this.etype === "drone") this.x += Math.sin(this.phase * 2) * 0.8;
+  }
+
+  alive() { return this.y < H + 20; }
+
+  get halfW() { return Math.floor(ENEMY_TYPES[this.etype].w / 2); }
+  get halfH() { return Math.floor(ENEMY_TYPES[this.etype].h / 2); }
+}
+
+class Particle {
+  constructor(x, y, speedMax = 3.0, lifeMax = 30, sizeMax = 2) {
+    this.x = x;
+    this.y = y;
+    const angle = uniform(0, Math.PI * 2);
+    const speed = uniform(0.5, speedMax);
+    this.dx = Math.cos(angle) * speed;
+    this.dy = Math.sin(angle) * speed;
+    this.maxLife = randint(Math.floor(lifeMax / 2), lifeMax);
+    this.life = this.maxLife;
+    this.size = randint(1, sizeMax);
+  }
+
+  update() {
+    this.x += this.dx;
+    this.y += this.dy;
+    this.life -= 1;
+    this.dx *= 0.96;
+    this.dy *= 0.96;
+  }
+
+  alive() { return this.life > 0; }
+}
+
+class PowerUp {
+  constructor(x, y) {
+    this.x = x;
+    this.y = y;
+  }
+
+  update() { this.y += 1.0; }
+
+  alive() { return this.y < H + 10; }
+}
+
+class Ring {
+  // Expanding shockwave circle for explosions
+  constructor(x, y, size = 1) {
+    this.x = x;
+    this.y = y;
+    this.r = 2.0;
+    this.grow = 1.5 * size;
+    this.maxLife = 14 + 8 * size;
+    this.life = this.maxLife;
+  }
+
+  update() {
+    this.r += this.grow;
+    this.life -= 1;
+  }
+
+  alive() { return this.life > 0; }
+}
+
+
+// --- Wave patterns ---
+
+function makeWave(waveNum) {
+  // Returns enemy templates: [etype, x, y]
+  const enemies = [];
+  const row = -10;
+
+  if (waveNum <= 2) {
+    // Simple horizontal line of drones
+    const n = 3 + waveNum;
+    for (let i = 0; i < n; i++) {
+      enemies.push(["drone", 80 + i * (W - 160) / Math.max(n - 1, 1), row]);
+    }
+  } else if (waveNum <= 5) {
+    // V shape
+    const n = 4 + waveNum;
+    for (let i = 0; i < n; i++) {
+      const t = i / Math.max(n - 1, 1);
+      const x = 60 + t * (W - 120);
+      const y = row + Math.abs(t - 0.5) * 40;
+      enemies.push([waveNum > 3 && i % 2 ? "sweeper" : "drone", x, y]);
+    }
+  } else {
+    // Multi-row formation
+    const rows = Math.min(waveNum - 4, 4);
+    for (let r = 0; r < rows; r++) {
+      const n = 3 + r * 2;
+      for (let i = 0; i < n; i++) {
+        const t = i / Math.max(n - 1, 1);
+        const x = 60 + t * (W - 120);
+        const y = row - r * 25;
+        const etype = r === 0 && i === Math.floor(n / 2) ? "heavy"
+                    : r < 2 ? "sweeper" : "drone";
+        enemies.push([etype, x, y]);
+      }
+    }
+  }
+  return enemies;
+}
+
+
+// --- Game ---
+
+class Game {
+  constructor() {
+    this.keys = new Set();     // currently held keys (KeyboardEvent.code)
+    this.pointerDown = false;  // mouse button / finger held = fire
+    this.view = { dpr: 1, scale: 1, ox: 0, oy: 0 };
+    this.resize();
+    this.reset();
+    this.bindInput();
+  }
+
+  syncStars() {
+    const areaScale = (W * H) / (BASE_W * BASE_H);
+    for (let layer = 0; layer < 3; layer++) {
+      const target = Math.max(1, Math.round((25 + layer * 10) * areaScale));
+      let count = 0;
+      for (const s of this.stars) {
+        if (s.layer === layer) count += 1;
+      }
+      while (count < target) {
+        this.stars.push(new Star(layer));
+        count += 1;
+      }
+      if (count > target) {
+        let toRemove = count - target;
+        this.stars = this.stars.filter((s) => {
+          if (s.layer === layer && toRemove > 0) {
+            toRemove -= 1;
+            return false;
+          }
+          return true;
+        });
+      }
+    }
+  }
+
+  updateCursor() {
+    document.documentElement.classList.toggle("playing", !this.paused && !this.gameOver);
+  }
+
+  reset() {
+    this.playerX = W / 2;
+    this.playerY = H - 40;
+    this.playerHp = P_HEALTH_MAX;
+    this.playerFireCd = 0;
+    this.playerInvincible = 0;
+    this.bullets = [];
+    this.enemies = [];
+    this.particles = [];
+    this.powerups = [];
+    this.rings = [];
+    this.stars = [];
+    this.weapon = 1;
+    this.shotCount = 0;
+    this.syncStars();
+    this.score = 0;
+    this.wave = 0;
+    this.waveDelay = 0;
+    this.gameOver = false;
+    this.paused = false;
+    this.frame = 0;
+    this.updateCursor();
+  }
+
+  resize() {
+    // Canvas backing store = real device pixels; logical playfield expands to fill viewport
+    const v = this.view;
+    const oldW = W, oldH = H;
+    v.dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(1, Math.round(window.innerWidth * v.dpr));
+    canvas.height = Math.max(1, Math.round(window.innerHeight * v.dpr));
+    v.scale = Math.min(canvas.width / BASE_W, canvas.height / BASE_H);
+    W = canvas.width / v.scale;
+    H = canvas.height / v.scale;
+    v.ox = 0;
+    v.oy = 0;
+
+    if (this.stars && oldW > 0 && oldH > 0 && (oldW !== W || oldH !== H)) {
+      const sx = W / oldW;
+      const sy = H / oldH;
+      for (const list of [this.stars, this.enemies, this.bullets, this.powerups, this.particles, this.rings]) {
+        for (const item of list) {
+          item.x *= sx;
+          item.y *= sy;
+        }
+      }
+      this.playerX = Math.max(10, Math.min(W - 10, this.playerX * sx));
+      this.playerY = Math.max(20, Math.min(H - 10, this.playerY * sy));
+      this.syncStars();
+    }
+  }
+
+  toggleFullscreen() {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen?.();
+  }
+
+  bindInput() {
+    window.addEventListener("resize", () => this.resize());
+
+    window.addEventListener("keydown", (e) => {
+      if (["Space", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.code)) {
+        e.preventDefault();  // no page scrolling
+      }
+      this.keys.add(e.code);
+      if (e.repeat) return;
+      if (e.code === "KeyP") {
+        this.paused = !this.paused;
+        this.updateCursor();
+      }
+      if (e.code === "KeyF") this.toggleFullscreen();
+      if (e.code === "KeyR" && this.gameOver) this.reset();
+    });
+    window.addEventListener("keyup", (e) => this.keys.delete(e.code));
+    window.addEventListener("blur", () => { this.keys.clear(); this.pointerDown = false; });
+
+    // Ship follows the pointer, mapped from screen pixels to the logical playfield
+    window.addEventListener("pointermove", (e) => {
+      if (this.paused || this.gameOver) return;
+      const v = this.view;
+      this.playerX = (e.clientX * v.dpr - v.ox) / v.scale;
+      this.playerY = (e.clientY * v.dpr - v.oy) / v.scale;
+    });
+    canvas.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      window.focus();
+      this.pointerDown = true;
+      if (!this.paused && !this.gameOver) {
+        canvas.setPointerCapture?.(e.pointerId);
+      }
+      // On touch there is no keyboard: a tap restarts after game over
+      if (this.gameOver && e.pointerType === "touch") this.reset();
+    });
+    const releasePointer = (e) => {
+      this.pointerDown = false;
+      if (e.pointerId !== undefined && canvas.hasPointerCapture?.(e.pointerId)) {
+        canvas.releasePointerCapture(e.pointerId);
+      }
+    };
+    window.addEventListener("pointerup", releasePointer);
+    window.addEventListener("pointercancel", releasePointer);
+    for (const ev of ["mousedown", "dragstart", "selectstart", "contextmenu"]) {
+      canvas.addEventListener(ev, (e) => e.preventDefault());
+    }
+  }
+
+  handleInput() {
+    if (this.paused || this.gameOver) return;
+    const k = this.keys;
+
+    // Movement
+    if (k.has("ArrowLeft"))  this.playerX -= P_SPEED;
+    if (k.has("ArrowRight")) this.playerX += P_SPEED;
+    if (k.has("ArrowUp"))    this.playerY -= P_SPEED;
+    if (k.has("ArrowDown"))  this.playerY += P_SPEED;
+    this.playerX = Math.max(10, Math.min(W - 10, this.playerX));
+    this.playerY = Math.max(20, Math.min(H - 10, this.playerY));
+
+    // Shooting
+    this.playerFireCd = Math.max(0, this.playerFireCd - 1);
+    if ((k.has("Space") || this.pointerDown) && this.playerFireCd <= 0) {
+      this.fire();
+      this.playerFireCd = P_FIRE_CD;
+    }
+  }
+
+  fire() {
+    const px = this.playerX, py = this.playerY - 10;
+    if (this.weapon >= 2) {
+      this.bullets.push(new Bullet(px - 5, py));
+      this.bullets.push(new Bullet(px + 5, py));
+    } else {
+      this.bullets.push(new Bullet(px, py));
+    }
+    if (this.weapon >= 3) {
+      this.bullets.push(new Bullet(px - 7, py, -1.5));
+      this.bullets.push(new Bullet(px + 7, py, 1.5));
+    }
+    if (this.weapon >= 4) {
+      this.shotCount += 1;
+      if (this.shotCount % 3 === 0) this.bullets.push(new Bullet(px, py, 0, "rocket"));
+    }
+  }
+
+  update() {
+    if (this.paused || this.gameOver) return;
+
+    this.frame += 1;
+    this.playerInvincible = Math.max(0, this.playerInvincible - 1);
+
+    for (const s of this.stars) s.update();
+
+    for (const b of this.bullets) b.update(this.enemies, this.particles);
+    this.bullets = this.bullets.filter((b) => b.alive());
+
+    for (const e of this.enemies) e.update();
+    this.enemies = this.enemies.filter((e) => e.alive());
+
+    // Power-ups: catch to upgrade the weapon (or score at max tier)
+    for (const p of this.powerups) p.update();
+    this.powerups = this.powerups.filter((p) => p.alive());
+    for (const p of [...this.powerups]) {
+      if (Math.abs(p.x - this.playerX) < 12 && Math.abs(p.y - this.playerY) < 12) {
+        remove(this.powerups, p);
+        if (this.weapon < WEAPON_MAX) this.weapon += 1;
+        else this.score += 500;
+        for (let i = 0; i < 8; i++) this.particles.push(new Particle(p.x, p.y, 2.0, 18, 1));
+      }
+    }
+
+    for (const r of this.rings) r.update();
+    this.rings = this.rings.filter((r) => r.alive());
+
+    // Wave management: next wave 60 frames after the field is clear
+    if (this.enemies.length === 0) {
+      this.waveDelay += 1;
+      if (this.waveDelay > 60) {
+        this.waveDelay = 0;
+        this.spawnWave();
+      }
+    }
+
+    for (const p of this.particles) p.update();
+    this.particles = this.particles.filter((p) => p.alive());
+
+    // --- Collisions ---
+    // Bullets hit enemies
+    for (const b of [...this.bullets]) {
+      for (const e of [...this.enemies]) {
+        if (Math.abs(b.x - e.x) < e.halfW && Math.abs(b.y - e.y) < e.halfH) {
+          remove(this.bullets, b);
+          e.hp -= b.kind === "rocket" ? 3 : 1;
+          for (let i = 0; i < 3; i++) this.particles.push(new Particle(e.x, e.y));  // hit spark
+          if (e.hp <= 0) {
+            remove(this.enemies, e);
+            this.explode(e.x, e.y, b.kind === "rocket");
+            if (e.etype === "heavy" || Math.random() < 0.15) {
+              this.powerups.push(new PowerUp(e.x, e.y));
+            }
+            this.score += ENEMY_TYPES[e.etype].score;
+          }
+          break;
+        }
+      }
+    }
+
+    // Enemies hit player
+    if (this.playerInvincible <= 0) {
+      for (const e of [...this.enemies]) {
+        if (Math.abs(e.x - this.playerX) < 10 && Math.abs(e.y - this.playerY) < 10) {
+          this.playerHp -= 1;
+          this.weapon = Math.max(1, this.weapon - 1);
+          this.playerInvincible = 60;
+          this.explode(this.playerX, this.playerY);
+          remove(this.enemies, e);
+          this.explode(e.x, e.y);
+          if (this.playerHp <= 0) {
+            this.gameOver = true;
+            this.updateCursor();
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  spawnWave() {
+    this.wave += 1;
+    this.enemies = makeWave(this.wave).map(([etype, x, y]) => new Enemy(x, y, etype));
+  }
+
+  explode(x, y, big = false) {
+    // Pixel debris + shockwave ring
+    if (big) {
+      for (let i = 0; i < 22; i++) this.particles.push(new Particle(x, y, 4.0, 40, 3));
+      this.rings.push(new Ring(x, y, 2));
+      this.rings.push(new Ring(x, y, 1));
+    } else {
+      for (let i = 0; i < 10; i++) this.particles.push(new Particle(x, y, 3.0, 30, 2));
+      this.rings.push(new Ring(x, y, 1));
+    }
+  }
+
+  draw() {
+    const v = this.view;
+
+    // Clear the full viewport, then draw in logical playfield coordinates
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = BLACK;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.setTransform(v.scale, 0, 0, v.scale, v.ox, v.oy);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, W, H);
+    ctx.clip();
+
+    for (const star of this.stars) {
+      rect(Math.trunc(star.x), Math.trunc(star.y), star.size, star.size, gray(150 - star.speed * 30));
+    }
+    for (const r of this.rings) drawRing(r);
+    for (const p of this.particles) drawParticle(p);
+    for (const p of this.powerups) drawPowerup(p.x, p.y, this.frame);
+    for (const b of this.bullets) drawBullet(b.x, b.y, b.kind, this.frame);
+    for (const e of this.enemies) ENEMY_DRAW[e.etype](e.x, e.y, this.frame);
+
+    if (!this.gameOver) drawPlayer(this.playerX, this.playerY, this.playerInvincible > 0);
+
+    // HUD
+    drawHealth(10, 10, this.playerHp, P_HEALTH_MAX);   // top-left
+    drawWeaponLevel(this.weapon, 10, 30);              // below health
+    drawScoreBars(this.score, W - 130, 10);            // top-right
+    drawWaveIndicator(this.wave, W / 2 - 24, 10);      // top-center
+
+    // Overlays
+    if (this.gameOver) drawGameOver(this.score, this.wave, this.frame);
+    if (this.paused) drawPause();
+
+    ctx.restore();
+  }
+}
+
+
+// --- Main loop ---
+// Logic runs in fixed 60 Hz steps so the speed is the same on 60/120/144 Hz screens.
+
+const game = new Game();
+const STEP = 1000 / FPS;
+let last = performance.now();
+let acc = 0;
+
+function loop(now) {
+  acc += Math.min(now - last, 250);  // clamp: no catch-up storm after a background tab
+  last = now;
+  while (acc >= STEP) {
+    game.handleInput();
+    game.update();
+    acc -= STEP;
+  }
+  game.draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
