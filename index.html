@@ -208,9 +208,9 @@ function drawPlayer(x, y, flash = false) {
 }
 
 function drawEnergy(x, y, share) {
-  // Buffer gauge next to the ship, where the eyes are
-  line(x - 13, y + 8, x - 13, y - 8, GRAY, 2);
-  if (share > 0) line(x - 13, y + 8, x - 13, y + 8 - 16 * share, WHITE, 2);
+  // Buffer gauge right below the ship, as wide as its hull
+  line(x - 8, y + 13, x + 8, y + 13, GRAY, 2);
+  if (share > 0) line(x - 8, y + 13, x - 8 + 16 * share, y + 13, WHITE, 2);
 }
 
 function drawBullet(x, y, kind = "laser", t = 0) {
@@ -690,11 +690,19 @@ function makeWave(waveNum) {
     const etype = Object.keys(ENEMY_TYPES)[t];
     for (let i = 0; i < n; i++) enemies.push(new Enemy(0, 0, etype, s));
   }));
-  // A control ship arrives first, with its guards right beside it
+  enemies.sort((a, b) => b.hp - a.hp);
+
+  // A control ship stays behind cover: a first line attacks, then the heavies come as a closed
+  // wall with its guards in the middle (the strongest but the giant), and right behind them the control ship
   const control = enemies.find((e) => e.etype === "control");
-  if (control) control.hp = control.maxHp = CONTROL_HP(waveNum);
-  const rank = (e) => e === control ? 2 : control && e.etype === "heavy" && e.level < 3 ? 1 : 0;
-  enemies.sort((a, b) => rank(b) - rank(a) || b.hp - a.hp);
+  let lines = [enemies];
+  if (control) {
+    control.hp = control.maxHp = CONTROL_HP(waveNum);
+    const heavies = enemies.filter((e) => e.etype === "heavy").sort((a, b) => (a.level > 3) - (b.level > 3));
+    const others = enemies.filter((e) => e !== control && e.etype !== "heavy");
+    const first = others.filter((e, i) => e.level > 2 || i % 4 === 0);
+    lines = [first, heavies, [control, ...others.filter((e) => !first.includes(e))]];
+  }
 
   // From the second endless round on, every round also flies faster to match the wingmen
   const speed = 0.5 + 0.15 * Math.max(0, Math.floor((waveNum - WAVES.length - 1) / 6));
@@ -702,20 +710,20 @@ function makeWave(waveNum) {
 
   // One V for small waves, otherwise a wedge of rows; the biggest ships fly in the middle
   const single = enemies.length <= 10;
-  let y = 0;
-  for (let i = 0, r = 0; i < enemies.length; r++) {
+  let y = 0, r = 0;
+  for (const line of lines) for (let i = 0; i < line.length; r++) {
     const row = [];
     let width = 0;
-    while (i < enemies.length && row.length < (single ? 10 : Math.min(3 + r * 2, 9))) {
-      const e = enemies[i];
+    while (i < line.length && row.length < (single ? 10 : control ? 9 : Math.min(3 + r * 2, 9))) {
+      const e = line[i];
       if (row.length && width + 2 * e.halfW + 12 * row.length > span) break;
       if (row.length % 2) row.unshift(e); else row.push(e);
       width += 2 * e.halfW;
       i += 1;
     }
     const halfH = Math.max(...row.map((e) => e.halfH)) + 12;
-    const gap = (span - width) / row.length;
-    let x = (W - span + gap) / 2;
+    const gap = control && line === lines[1] ? 6 : (span - width) / row.length;
+    let x = (W - width - gap * (row.length - 1)) / 2;
     y -= halfH;
     row.forEach((e, k) => {
       e.vy = e.speed = speed;
@@ -821,7 +829,7 @@ class Game {
         }
       }
       this.playerX = Math.max(10, Math.min(W - 10, this.playerX * sx));
-      this.playerY = Math.max(20, Math.min(H - 10, this.playerY * sy));
+      this.playerY = Math.max(20, Math.min(H - 16, this.playerY * sy));  // room for the gauge below
       this.syncStars();
     }
   }
@@ -890,7 +898,7 @@ class Game {
     if (k.has("ArrowUp"))    this.playerY -= P_SPEED;
     if (k.has("ArrowDown"))  this.playerY += P_SPEED;
     this.playerX = Math.max(10, Math.min(W - 10, this.playerX));
-    this.playerY = Math.max(20, Math.min(H - 10, this.playerY));
+    this.playerY = Math.max(20, Math.min(H - 16, this.playerY));
 
     // Shooting
     this.playerFireCd = Math.max(-0.5, this.playerFireCd - 1);  // half frames carry over: 3.5 = 4, 3, 4, 3
@@ -1062,8 +1070,9 @@ class Game {
   command() {
     // While a control ship is alive, the small ships hold back in two wings and attack together
     // from both sides on its signal. Without it everybody follows the usual plans again.
+    // It takes over when it arrives; until then the first line attacks as usual.
     const control = this.enemies.find((e) => e.etype === "control");
-    if (!control) {
+    if (!control || control.y < 0) {
       if (this.order) {
         for (const e of this.enemies) {
           e.wing = 0;
@@ -1074,7 +1083,7 @@ class Game {
       this.order = null;
       return;
     }
-    this.order ??= { control, timer: 330, signal: 0 };
+    this.order ??= { control, timer: 120, signal: 0 };
     const order = this.order;
     order.control = control;
     order.signal = Math.max(0, order.signal - 1);
@@ -1084,7 +1093,7 @@ class Game {
     const small = this.enemies.filter((e) => PLANS[e.etype] && e.level < 3);
     for (const group of [heavies, small]) {
       for (const e of group.filter((e) => !e.wing)) {
-        if (group === heavies && e.level < 3 && heavies.filter((h) => h.guard).length < 2) e.guard = true;
+        if (group === heavies && e.level < 4 && heavies.filter((h) => h.guard).length < 2) e.guard = true;
         const peers = group.filter((o) => o.wing && o.guard === e.guard);
         const left = peers.filter((o) => o.wing < 0).length;
         e.wing = 2 * left < peers.length ? -1 : 2 * left > peers.length ? 1 : e.x < this.playerX ? -1 : 1;
@@ -1097,9 +1106,9 @@ class Game {
     const ready = (wing) => small.filter((e) => {
       const dy = this.playerY - e.y;
       return e.wing === wing && !e.diving && !e.tumble && e.y > 0 && dy > 200 && Math.abs(this.playerX - e.x) < dy * 0.8;
-    }).sort((a, b) => b.y - a.y).slice(0, 2 + Math.floor((this.wave - 21) / 6));
+    }).sort((a, b) => b.y - a.y).slice(0, 3 + Math.floor((this.wave - 21) / 6));
     const wings = [ready(-1), ready(1)], divers = wings.flat();
-    order.timer = divers.length ? 180 : 20;
+    order.timer = divers.length ? 140 : 20;
     if (!divers.length) return;
     order.signal = 30;
     this.rings.push(new Ring(control.x, control.y, 3));

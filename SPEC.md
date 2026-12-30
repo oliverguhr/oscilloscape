@@ -60,7 +60,7 @@ Rewards pausing and firing in bursts instead of holding the trigger all the time
 - When the player fires again, buffered shots leave at double rate until the buffer is empty (about 2.8 seconds), then the normal rate applies. Wingmen fire along.
 - Charging starts a quarter of a second after the trigger is released, so rapid tapping does not fill the buffer.
 - A pause pays off: the burst delivers more shots than were missed while charging.
-- A small gauge to the left of the ship shows the charge.
+- A small horizontal gauge right below the ship shows the charge.
 
 ### Weapon Progression (16 Upgrade Levels)
 The ship has four guns. Each new gun starts at half fire rate and reaches the full rate with the next upgrade. The guns already on board always keep firing at full rate, so every upgrade adds firepower.
@@ -113,10 +113,11 @@ Ships fly as if they had a plan. Drones and Sweepers up to level 3 do all of the
 ### Control Ship
 The enemies have learned that numbers alone do not work, so from Wave 21 on they try a better strategy.
 
+- **Arrival under cover:** first comes a front line of the largest Drones and Sweepers plus a few small ones, which attack as usual. All Heavies follow side by side as a closed shield wall, and right behind them the control ship with the rest. It appears about 6 to 9 seconds into the wave and takes command only then, so a full energy buffer cannot destroy it before its first attack.
 - **Under command**, while the control ship is alive:
-  - Two Heavies guard it, the other Heavies lead a left and a right wing.
+  - The two strongest Heavies (up to level 4) guard it, the other Heavies lead a left and a right wing.
   - Drones and Sweepers up to level 3 stop attacking on their own. They look for cover behind the Heavies of their wing from twice as far away, or wait on their flank.
-  - **Pincer attack:** on a signal (ring around the control ship, radio links light up), the same number of ships from both wings dives at once. The first of each wing goes for the player, the others cut off the way out. It starts with 2 ships per wing, one more every 6 waves, and repeats about every 3 seconds.
+  - **Pincer attack:** on a signal (ring around the control ship, radio links light up), the same number of ships from both wings dives at once. The first of each wing goes for the player, the others cut off the way out. The first attack comes 2 seconds after its arrival, then about every 2.5 seconds, with 3 ships per wing at first and one more every 6 waves.
 - **When it is destroyed**, all ships are confused for a moment and then follow their usual plans again.
 - **Armor:** `CONTROL_HP` in `index.html`, 180 hits in Wave 21, growing with the player's firepower. Ramming costs it 20 hits but does not destroy it. It earns 50 points and never leaves the screen, so it has to be destroyed.
 - **Balance:** only one thing gets harder at a time. A wave with more ships is followed by the same fleet under command, then comes the next larger fleet.
@@ -196,8 +197,8 @@ The table mirrors `WAVES` in `index.html`; balance changes belong there. Counts 
 | 35 | Control ship | 8 / 8 / 4 | 0 / 0 / 0 / 0 / 1 | 0 / 2 / 2 | 1090 + 460 | 16 |
 
 - **From Wave 36:** Waves 30–35 repeat endlessly, 25 % fuller every round, but never with more than one control ship. From Wave 42 on, each round is also 30 % of the base speed faster.
-- **Formation:** a line (Waves 1–2), a V (up to 10 enemies) or a wedge of rows, strongest ships in front and in the middle of each row. Rows make room for the size of their ships and spread across the full width of the window, so wide windows are harder than narrow ones.
-- **Measured balance:** a bot with human-like aiming errors, starting at Wave 20 and splitting its fire between the control ship and its attackers, reached Wave 25 to 39 in a wide window (16:9), compared to about 42 without control ships. In a narrow window (3:4) it still mostly reached Wave 48 to 50. Not yet confirmed by playtests.
+- **Formation:** a line (Waves 1–2), a V (up to 10 enemies) or a wedge of rows, strongest ships in front and in the middle of each row (waves with a control ship: see Control Ship). Rows make room for the size of their ships and spread across the full width of the window, so wide windows are harder than narrow ones.
+- **Measured balance:** a bot with human-like aiming errors, starting at Wave 20 and splitting its fire between the control ship and its attackers, reached Wave 22 to 44 in a wide window (16:9), mostly 42 or more. A bot that only waits for the control ship and unloads a full energy buffer on it from close range has to survive at least two pincer attacks (before the change of formation: none or one). Not yet confirmed by playtests.
 
 ---
 
@@ -212,7 +213,7 @@ The table mirrors `WAVES` in `index.html`; balance changes belong there. Counts 
   - Top-left: Health (triangles) and weapon level of each ship below it (one tick per gun, lit halfway at half fire rate).
   - Top-center: Wave counter (`WAVE 12`).
   - Top-right: Score counter (`SCORE 123`).
-  - Next to the ship: Energy gauge.
+  - Below the ship: Energy gauge.
 - **Overlays:**
   - **Pause:** Two vertical bars centered on screen.
   - **Game Over:** Scanline overlay, pulsing X mark, final wave and score, and blinking restart prompt.

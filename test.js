@@ -119,12 +119,12 @@ for (const etype of ["drone", "sweeper"]) {
 
 // A control ship holds the small ships back, then sends both wings at once; without it they are on their own again
 const control = new Enemy(240, 100, "control");
-const wings = settle(200, control, ...[60, 120, 180, 300, 360, 420].map((x) => new Enemy(x, 60, "drone"))).slice(1);
+const wings = settle(100, control, ...[60, 120, 180, 300, 360, 420].map((x) => new Enemy(x, 60, "drone"))).slice(1);
 assert(wings.every((e) => !e.diving), "wings wait for the signal");
 game.wave = 21;
 let volley = [];
 for (let i = 0; i < 400 && !volley.length; i++) { game.playerHp = 5; game.update(); volley = wings.filter((e) => e.diving); }
-assert.deepStrictEqual(volley.map((e) => e.wing).sort(), [-1, -1, 1, 1], "pincer from both sides");
+assert.deepStrictEqual(volley.map((e) => e.wing).sort(), [-1, -1, -1, 1, 1, 1], "pincer from both sides");
 game.enemies = [...game.enemies].filter((e) => e !== control);
 game.update();
 assert(game.order === null && wings.every((e) => e.wing === 0), "command ends with the control ship");
@@ -142,7 +142,15 @@ for (let n = 1; n <= 55; n++) {
   // From wave 21 every other wave is the fleet of the wave before plus one control ship
   const commanded = n > 20 && n % 2 === 1;
   assert.strictEqual(game.enemies.filter((e) => e.etype === "control" && e.hp > 100).length, commanded ? 1 : 0, "control ship in wave " + n);
-  if (commanded) assert.strictEqual(count(n), count(n - 1) + 1, "same fleet in wave " + n);
+  if (commanded) {
+    assert.strictEqual(count(n), count(n - 1) + 1, "same fleet in wave " + n);
+    // It arrives behind a first line and all heavies, and only then takes command
+    const boss = game.enemies.find((e) => e.etype === "control"), heavies = game.enemies.filter((e) => e.etype === "heavy");
+    assert(heavies.every((h) => h.y - h.halfH > boss.y + boss.halfH), "control ship behind the heavies in wave " + n);
+    assert(game.enemies.some((e) => heavies.every((h) => e.y > h.y + h.halfH)), "first line in wave " + n);
+    game.update();
+    assert(game.order === null, "no command before it arrives");
+  }
 }
 
 // Upgrades: 8 levels for the player, then the two wingmen take turns getting guns (2 levels each)
