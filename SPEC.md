@@ -46,12 +46,21 @@ The mouse cursor is hidden during active gameplay and restored on pause or game 
 
 ### Player
 - Starts with full health (5 HP) and upgrade level 1.
-- Continuous firing with a fixed cooldown while fire is held.
+- Continuous firing at a fixed rate while fire is held, twice as fast as long as there is energy in the buffer.
 - On collision with an enemy:
   - Loses 1 HP and one upgrade, but never falls more than one upgrade behind the current wave's level.
   - Brief invincibility window (ship blinks).
   - A single enemy is also destroyed (with explosion); a cluster breaks into its pieces instead.
   - Reaching 0 HP triggers **Game Over**.
+
+### Energy Buffer
+Rewards pausing and firing in bursts instead of holding the trigger all the time.
+
+- While the player is not firing, the buffer fills with up to 48 shots. It is full after about 2 seconds.
+- When the player fires again, buffered shots leave at double rate until the buffer is empty (about 2.8 seconds), then the normal rate applies. Wingmen fire along.
+- Charging starts a quarter of a second after the trigger is released, so rapid tapping does not fill the buffer.
+- A pause pays off: the burst delivers more shots than were missed while charging.
+- A small gauge to the left of the ship shows the charge.
 
 ### Weapon Progression (16 Upgrade Levels)
 The ship has four guns. Each new gun starts at half fire rate and reaches the full rate with the next upgrade. The guns already on board always keep firing at full rate, so every upgrade adds firepower.
@@ -88,6 +97,7 @@ Two identical ships that fly in formation behind the player and copy every move 
 | **Drone** | Small diamond | Swarm: hops step by step to its own place around the player, hides, then darts straight out | Basic enemy, 1 hit |
 | **Sweeper** | Triangle, nose towards the player | Hunter: closes in on wide curves, then swoops down in an arc | Agile mid-tier enemy, higher HP |
 | **Heavy** | Hexagon with center bar | Descends steadily and slowly moves in front of the player | Shield ship: tough, leads the formation and covers the others |
+| **Control ship** | Octagon with antennas and a turning radar beam, thick shield | Hovers at the top, on the side away from the player, behind two guards | From Wave 21: commands all other ships, see below |
 
 *(Enemies do not fire projectiles yet; threat comes from targeted dives, collision and formation density.)*
 
@@ -99,6 +109,18 @@ Ships fly as if they had a plan. Drones and Sweepers up to level 3 do all of the
 - **Diving:** after a random wait, a ship dives at the player with a visible engine trail. The number of simultaneous divers grows from 1 to 6 (one more every 5 waves).
 - **Fair attacks:** ships only start a dive from the front, with enough distance to be shot down. Anything level with the player flies straight on and never rams from the side.
 - **Formation:** ships keep their formation until they enter the screen. Pieces of a broken ship tumble briefly before they act on their own.
+
+### Control Ship
+The enemies have learned that numbers alone do not work, so from Wave 21 on they try a better strategy.
+
+- **Under command**, while the control ship is alive:
+  - Two Heavies guard it, the other Heavies lead a left and a right wing.
+  - Drones and Sweepers up to level 3 stop attacking on their own. They look for cover behind the Heavies of their wing from twice as far away, or wait on their flank.
+  - **Pincer attack:** on a signal (ring around the control ship, radio links light up), the same number of ships from both wings dives at once. The first of each wing goes for the player, the others cut off the way out. It starts with 2 ships per wing, one more every 6 waves, and repeats about every 3 seconds.
+- **When it is destroyed**, all ships are confused for a moment and then follow their usual plans again.
+- **Armor:** `CONTROL_HP` in `index.html`, 180 hits in Wave 21, growing with the player's firepower. Ramming costs it 20 hits but does not destroy it. It earns 50 points and never leaves the screen, so it has to be destroyed.
+- **Balance:** only one thing gets harder at a time. A wave with more ships is followed by the same fleet under command, then comes the next larger fleet.
+- **The player's choice:** hunting the control ship ends the attacks early but leaves the flanks open; clearing the attackers first is safer but takes longer.
 
 ### Ships Made of Ships
 Enemies build larger ships out of smaller ones. Each level is made of copies of the level below and breaks into exactly those copies, down to single cells. Every type follows its own geometric pattern:
@@ -133,7 +155,7 @@ Enemies that leave the bottom of the screen return behind the next wave's format
 ### Wave Progression
 Once all enemies are cleared or have left the screen, the next wave spawns after a brief pause. Rule of thumb: **first the new enemy, then the weapon that answers it.**
 
-The table mirrors `WAVES` in `index.html`; balance changes belong there. Counts are ships per level, smallest first. The upgrade level is the highest one available (see Weapon Progression); the upgrade is carried by the strongest enemy of that wave.
+The table mirrors `WAVES` in `index.html`; balance changes belong there. Counts are ships per level, smallest first. The upgrade level is the highest one available (see Weapon Progression); the upgrade is carried by the strongest enemy of that wave. From Wave 21 on, every other wave is the same fleet as before plus a control ship, whose armor is the second number under Hits.
 
 | Wave | New | Drones | Sweepers | Heavies | Hits | Upgrade level |
 |---|---|---|---|---|---|---|
@@ -157,25 +179,25 @@ The table mirrors `WAVES` in `index.html`; balance changes belong there. Counts 
 | 18 | **Sweeper level 4** | 6 / 4 / 1 | 2 / 0 / 0 / 1 | 1 / 2 / 0 | 308 | 8 |
 | 19 |  | 6 / 6 / 3 / 1 | 0 / 2 / 1 | 0 / 2 / 1 | 344 | 8 |
 | 20 | Upgrade: left wingman | 4 / 4 / 3 / 1 | 0 / 2 / 1 | 0 / 1 / 2 | 382 | 9 |
-| 21 | **Heavy level 4** | 8 / 6 / 3 | 4 / 2 / 1 | 2 / 0 / 0 / 1 | 358 | 9 |
-| 22 | Upgrade: right wingman | 6 / 6 / 3 / 2 | 0 / 3 / 1 | 2 / 2 / 0 | 376 | 10 |
-| 23 |  | 6 / 4 / 0 / 1 | 0 / 2 / 0 / 1 | 0 / 2 / 1 | 462 | 10 |
-| 24 | Upgrade: left twin laser | 4 / 6 / 3 / 2 | 0 / 0 / 2 | 0 / 1 / 0 / 1 | 548 | 11 |
-| 25 | **Drone level 5** (cross of crosses) | 10 / 0 / 0 / 0 / 1 | 0 / 4 / 0 | – | 558 | 11 |
-| 26 | Upgrade: right twin laser | 8 / 8 / 4 / 1 | 4 / 4 / 2 | 2 / 2 / 1 | 464 | 12 |
-| 27 |  | 6 / 6 / 3 | 0 / 0 / 0 / 2 | 2 / 1 / 0 | 534 | 12 |
+| 21 | **First control ship** | 4 / 4 / 3 / 1 | 0 / 2 / 1 | 0 / 1 / 2 | 382 + 180 | 9 |
+| 22 | Upgrade: right wingman | 6 / 4 / 0 / 1 | 0 / 2 / 0 / 1 | 0 / 2 / 1 | 462 | 10 |
+| 23 | Control ship | 6 / 4 / 0 / 1 | 0 / 2 / 0 / 1 | 0 / 2 / 1 | 462 + 220 | 10 |
+| 24 | **Heavy level 4**; Upgrade: left twin laser | 4 / 6 / 3 / 2 | 0 / 0 / 2 | 0 / 2 / 0 / 1 | 572 | 11 |
+| 25 | Control ship | 4 / 6 / 3 / 2 | 0 / 0 / 2 | 0 / 2 / 0 / 1 | 572 + 260 | 11 |
+| 26 | **Drone level 5** (cross of crosses); Upgrade: right twin laser | 10 / 0 / 0 / 0 / 1 | 0 / 4 / 0 | 0 / 2 / 0 | 606 | 12 |
+| 27 | Control ship | 10 / 0 / 0 / 0 / 1 | 0 / 4 / 0 | 0 / 2 / 0 | 606 + 300 | 12 |
 | 28 | Upgrade: left side lasers | 4 / 4 / 2 / 4 | 0 / 2 / 1 | 0 / 2 / 0 / 1 | 682 | 13 |
-| 29 |  | 6 / 6 / 4 / 1 | 0 / 0 / 3 | 0 / 0 / 2 / 2 | 848 | 13 |
-| 30 | **Heavy level 5**; Upgrade: right side lasers | 6 / 4 / 4 / 2 | 0 / 0 / 3 | 0 / 2 / 0 / 0 / 1 | 920 | 14 |
-| 31 |  | 8 / 8 / 4 / 2 | 4 / 4 / 2 | 2 / 2 / 1 / 1 | 736 | 14 |
-| 32 | Upgrade: left rockets | 0 / 6 / 0 / 0 / 1 | 0 / 2 / 0 / 1 | – | 764 | 15 |
-| 33 |  | 6 / 6 / 3 / 2 | 0 / 0 / 2 / 2 | 0 / 0 / 0 / 1 | 958 | 15 |
-| 34 | Upgrade: right rockets | 6 / 6 / 4 / 3 | – | 0 / 0 / 2 / 2 / 1 | 1326 | 16 |
-| 35 | **Sweeper level 5** | 8 / 8 / 4 | 0 / 0 / 0 / 0 / 1 | 0 / 2 / 2 | 1090 | 16 |
+| 29 | Control ship | 4 / 4 / 2 / 4 | 0 / 2 / 1 | 0 / 2 / 0 / 1 | 682 + 340 | 13 |
+| 30 | **Heavy level 5**; Upgrade: right side lasers | 6 / 4 / 4 / 1 | 0 / 0 / 3 | 0 / 2 / 0 / 0 / 1 | 840 | 14 |
+| 31 | Control ship | 6 / 4 / 4 / 1 | 0 / 0 / 3 | 0 / 2 / 0 / 0 / 1 | 840 + 380 | 14 |
+| 32 | Upgrade: left rockets | 6 / 6 / 3 / 2 | 0 / 0 / 2 / 2 | 0 / 2 / 0 / 1 | 1006 | 15 |
+| 33 | Control ship | 6 / 6 / 3 / 2 | 0 / 0 / 2 / 2 | 0 / 2 / 0 / 1 | 1006 + 420 | 15 |
+| 34 | **Sweeper level 5**; Upgrade: right rockets | 8 / 8 / 4 | 0 / 0 / 0 / 0 / 1 | 0 / 2 / 2 | 1090 | 16 |
+| 35 | Control ship | 8 / 8 / 4 | 0 / 0 / 0 / 0 / 1 | 0 / 2 / 2 | 1090 + 460 | 16 |
 
-- **From Wave 36:** Waves 31–35 repeat endlessly, 25 % fuller every round. From Wave 41 on, each round is also 30 % of the base speed faster.
+- **From Wave 36:** Waves 30–35 repeat endlessly, 25 % fuller every round, but never with more than one control ship. From Wave 42 on, each round is also 30 % of the base speed faster.
 - **Formation:** a line (Waves 1–2), a V (up to 10 enemies) or a wedge of rows, strongest ships in front and in the middle of each row. Rows make room for the size of their ships and spread across the full width of the window, so wide windows are harder than narrow ones.
-- **Measured balance:** results of a bot with human-like aiming errors vary widely in a wide window (16:9), with game over between Wave 6 and 42. In a narrow window (3:4) it mostly reaches Wave 42 to 48. Both are close to the values before ships had a plan. Not yet confirmed by playtests.
+- **Measured balance:** a bot with human-like aiming errors, starting at Wave 20 and splitting its fire between the control ship and its attackers, reached Wave 25 to 39 in a wide window (16:9), compared to about 42 without control ships. In a narrow window (3:4) it still mostly reached Wave 48 to 50. Not yet confirmed by playtests.
 
 ---
 
@@ -190,6 +212,7 @@ The table mirrors `WAVES` in `index.html`; balance changes belong there. Counts 
   - Top-left: Health (triangles) and weapon level of each ship below it (one tick per gun, lit halfway at half fire rate).
   - Top-center: Wave counter (`WAVE 12`).
   - Top-right: Score counter (`SCORE 123`).
+  - Next to the ship: Energy gauge.
 - **Overlays:**
   - **Pause:** Two vertical bars centered on screen.
   - **Game Over:** Scanline overlay, pulsing X mark, final wave and score, and blinking restart prompt.

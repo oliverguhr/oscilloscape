@@ -117,6 +117,18 @@ for (const etype of ["drone", "sweeper"]) {
   assert(!side.diving && game.playerHp === 5, etype + " does not ram from the side");
 }
 
+// A control ship holds the small ships back, then sends both wings at once; without it they are on their own again
+const control = new Enemy(240, 100, "control");
+const wings = settle(200, control, ...[60, 120, 180, 300, 360, 420].map((x) => new Enemy(x, 60, "drone"))).slice(1);
+assert(wings.every((e) => !e.diving), "wings wait for the signal");
+game.wave = 21;
+let volley = [];
+for (let i = 0; i < 400 && !volley.length; i++) { game.playerHp = 5; game.update(); volley = wings.filter((e) => e.diving); }
+assert.deepStrictEqual(volley.map((e) => e.wing).sort(), [-1, -1, 1, 1], "pincer from both sides");
+game.enemies = [...game.enemies].filter((e) => e !== control);
+game.update();
+assert(game.order === null && wings.every((e) => e.wing === 0), "command ends with the control ship");
+
 // Every wave matches its table line, upgrades only drop below the wave's tier, endless waves grow
 const count = (n) => waveSpec(n).slice(1).flat().reduce((a, b) => a + b);
 for (let n = 1; n <= 55; n++) {
@@ -126,7 +138,11 @@ for (let n = 1; n <= 55; n++) {
   assert.strictEqual(game.enemies.length, count(n), "wave " + n);
   assert.strictEqual(game.enemies.filter((e) => e.drop).length, waveSpec(n)[0] > 1 ? 1 : 0, "drop in wave " + n);
   assert(game.enemies.every((e) => e.x >= e.halfW && e.x <= 480 - e.halfW), "wave " + n + " on screen");
-  if (n > WAVES.length) assert(count(n) > count(n - 5), "endless wave " + n);
+  if (n > WAVES.length) assert(count(n) > count(n - 6), "endless wave " + n);
+  // From wave 21 every other wave is the fleet of the wave before plus one control ship
+  const commanded = n > 20 && n % 2 === 1;
+  assert.strictEqual(game.enemies.filter((e) => e.etype === "control" && e.hp > 100).length, commanded ? 1 : 0, "control ship in wave " + n);
+  if (commanded) assert.strictEqual(count(n), count(n - 1) + 1, "same fleet in wave " + n);
 }
 
 // Upgrades: 8 levels for the player, then the two wingmen take turns getting guns (2 levels each)
@@ -149,6 +165,25 @@ for (let level = 1; level <= 16; level++) {
 game.pointerDown = false;
 assert.strictEqual(power[1], 2 * power[0], "level 1 fires at half rate");
 power.forEach((p, i) => assert(i === 0 || p > power[i - 1], `level ${i + 1} is no upgrade: ${power}`));
+
+// Energy buffer: pausing fills it, then shots come twice as fast until it is empty
+const shots = (frames, trigger) => {
+  const before = game.shotCount;
+  for (let i = 0; i < frames; i++) { game.pointerDown = trigger(i); game.handleInput(); }
+  return game.shotCount - before;
+};
+const hold = () => true, release = () => false;
+game.reset();
+game.weapon = 2;
+assert.strictEqual(shots(84, hold), 12, "normal rate without energy");
+shots(300, release);
+assert.strictEqual(game.energy, 48, "buffer is full and capped");
+assert.strictEqual(shots(84, hold), 24, "double rate with energy");
+shots(84, hold);
+assert.strictEqual(shots(84, hold), 12, "back to the normal rate when empty");
+shots(300, (i) => i % 6 < 3);
+assert.strictEqual(game.energy, 0, "tapping does not charge");
+game.pointerDown = false;
 
 // A collected upgrade beyond level 8 brings the first wingman
 game.reset();
