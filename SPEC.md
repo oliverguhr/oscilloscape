@@ -7,7 +7,7 @@
 - **Easy to pick up, escalating challenge:** Immediately intuitive to play without explanation, gradually ramping up in difficulty over time.
 - **Action through density, not visual clutter:** Because the visuals are deliberately stripped back, the game thrives on having *a lot going on* — dense formations, projectiles, particles, chain reactions, and brisk pacing.
 - **Crisp, minimalist animations:** Expressive visual feedback through clean, lightweight effects (expanding shockwave rings, decaying pixel debris, flickering rocket trails, spinning power-ups, parallax starfield, invincibility blink).
-- **Minimalist CRT / vector aesthetic:** Pure black background, sharp white wireframe lines, and grayscale for depth and fading. Accent colors are used sparingly and intentionally (currently green for power-ups so they stand out immediately in the chaos).
+- **Minimalist CRT / vector aesthetic:** Pure black background, sharp white wireframe lines, and grayscale for depth and fading. Accent colors are used sparingly and intentionally (green for upgrades, red for extra lives, so they stand out immediately in the chaos).
 - **Text is allowed:** Used for the wave and score counters, and allowed elsewhere (e.g., title screens, prompts, or menus) as long as it fits the minimalist aesthetic.
 - **Technically lean:** Plain HTML5 2D Canvas with zero external libraries.
 
@@ -60,7 +60,7 @@ One idea explains all motion: everybody cruises forward through empty space at a
 
 ### Player
 - Starts with full health (5 HP) and upgrade level 1.
-- Continuous firing at a fixed rate while fire is held, twice as fast as long as there is energy in the buffer.
+- Continuous firing at a fixed rate while fire is held, 3.5 times as fast as long as there is energy in the buffer.
 - On collision with an enemy:
   - Loses 1 HP and one upgrade, but never falls more than one upgrade behind the current wave's level.
   - Brief invincibility window (ship blinks).
@@ -70,10 +70,10 @@ One idea explains all motion: everybody cruises forward through empty space at a
 ### Energy Buffer
 Rewards pausing and firing in bursts instead of holding the trigger all the time.
 
-- While the player is not firing, the buffer fills with up to 48 shots. It is full after about 2 seconds.
-- When the player fires again, buffered shots leave at double rate until the buffer is empty (about 2.8 seconds), then the normal rate applies. Wingmen fire along.
+- While the player is not firing, the buffer fills with up to 48 shots. It is full after about 3 seconds.
+- When the player fires again, buffered shots leave at 3.5 times the normal rate (`BOOST`, 30 instead of 8.6 volleys per second) until the buffer is empty (1.6 seconds), then the normal rate applies. Wingmen fire along.
 - Charging starts a quarter of a second after the trigger is released, so rapid tapping does not fill the buffer.
-- A pause pays off: the burst delivers more shots than were missed while charging.
+- A pause pays off a little: charging fully and emptying the buffer gives about 24 % more shots than firing all the time. The real gain is having them when they count. A faster boost with the same number of shots is stronger, because the next charge starts sooner, so the charging speed (`ENERGY_CHARGE`) has to be balanced along with it.
 - A small gauge right below the ship shows the charge. It is fixed to the tail and leans with the ship.
 
 ### Weapon Progression (16 Upgrade Levels)
@@ -104,6 +104,20 @@ Two identical ships that fly in formation behind the player and copy every move 
 - If the carrier is a cluster, only one of its pieces keeps the upgrade when it breaks.
 - Drift slowly downward (spinning green square with core pixel).
 - Collecting one raises the upgrade level by 1; at the wave's level, it awards 5 bonus points instead.
+
+### Extra Lives
+Help in the first 30 waves, above all for beginners. The better the player, the less it changes.
+
+- **Every hit gives back a share of a life** (`RESCUE` in `index.html`), depending on how many lives are lost by then. As soon as a whole life has added up, the next destroyed enemy that does not drop an upgrade drops a heart. Hearts are earned, never random, and a player without losses never sees one.
+- The share fades evenly with the waves:
+
+  | Wave | 1–5 | 8 | 10 | 12 | 15 | 20 | 25 | 30 | from 31 |
+  |---|---|---|---|---|---|---|---|---|---|
+  | first lost life | 50 % | 44 % | 40 % | 37 % | 31 % | 21 % | 12 % | 2 % | 0 % |
+  | from the second on | 100 % | 88 % | 81 % | 73 % | 62 % | 42 % | 23 % | 4 % | 0 % |
+
+- Drift slowly downward (beating red heart; its shape differs from the upgrades, not only its color). Each one restores 1 HP. A missed heart is lost.
+- **Measured with bots** in a wide window (16:9), 200 games each (72 for the last one), half of the games got at least to: beginner Wave 13 (5 without hearts), average player Wave 16 (7), good player Wave 17 (10), very good player who also saves energy Wave 22 (18). An earlier version faded out by Wave 16; playtests showed too few hearts from Wave 12 on. In a narrow window (480 px) everybody gets much further.
 
 ### Enemy Types
 | Type | Shape | Behavior | Role |
@@ -227,7 +241,7 @@ The table mirrors `WAVES` in `index.html`; balance changes belong there. Counts 
 
 - **From Wave 36:** Waves 30–35 repeat endlessly, 25 % fuller every round, but never with more than one control ship. From Wave 42 on, each round is also 30 % of the base speed faster.
 - **Formation:** a line (Waves 1–2), a V (up to 10 enemies) or a wedge of rows, strongest ships in front and in the middle of each row (waves with a control ship: see Control Ship). Rows make room for the size of their ships and spread across the full width of the window, so wide windows are harder than narrow ones.
-- **Measured balance:** a bot with human-like aiming errors that aims ahead of moving targets and splits its fire between the control ship and its attackers, starting at Wave 20, reached Wave 21 to 44 in a wide window (16:9), half of the runs at least Wave 36. Starting at Wave 1, half of the runs reached Wave 19 or more. When the control ship arrives, about 90 % of the fleet is still there. A bot that only waits for the control ship and unloads a full energy buffer on it from close range has to survive three to four pincer attacks. Not yet confirmed by playtests.
+- **Measured balance:** a bot with human-like aiming errors that aims ahead of moving targets and splits its fire between the control ship and its attackers, starting at Wave 20, reached Wave 21 to 46 in a wide window (16:9), half of the runs at least Wave 32. Starting at Wave 1, half of the runs reached Wave 22 or more. When the control ship arrives, about 90 % of the fleet is still there. A bot that only waits for the control ship and unloads a full energy buffer on it from close range has to survive three to four pincer attacks. Not yet confirmed by playtests.
 
 ---
 
@@ -258,5 +272,5 @@ The table mirrors `WAVES` in `index.html`; balance changes belong there. Counts 
 
 - **Mixed clusters:** a Heavy core with a Drone shell.
 - **Relinking:** loose cells join up again if left alone.
-- **Rewards beyond the wingmen:** +1 health or weapon perks (piercing shots, double damage to bonds, lightning that jumps through a cluster).
+- **Rewards beyond the wingmen:** weapon perks (piercing shots, double damage to bonds, lightning that jumps through a cluster).
 - **Visible progress:** a saved high score.

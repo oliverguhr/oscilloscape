@@ -10,8 +10,8 @@ const sandbox = {
   performance, requestAnimationFrame: noop,
 };
 const script = fs.readFileSync(__dirname + "/index.html", "utf8").match(/<script>([\s\S]*)<\/script>/)[1];
-const { game, Enemy, Bullet, makeWave, waveSpec, ENEMY_TYPES, SHAPES, WAVES } =
-  vm.runInNewContext(script + "\n;({ game, Enemy, Bullet, makeWave, waveSpec, ENEMY_TYPES, SHAPES, WAVES })", sandbox);
+const { game, Enemy, Bullet, makeWave, waveSpec, ENEMY_TYPES, SHAPES, WAVES, RESCUE } =
+  vm.runInNewContext(script + "\n;({ game, Enemy, Bullet, makeWave, waveSpec, ENEMY_TYPES, SHAPES, WAVES, RESCUE })", sandbox);
 
 // Clusters break up level by level: every level costs as many hits as the ship has cell hp left.
 // One power-up at most, score per cell.
@@ -76,6 +76,35 @@ game.update();
 assert.strictEqual(game.weapon, 6, "caught up");
 shoot();
 assert.strictEqual(game.powerups.length, 0, "no more drops after catching up");
+
+// Extra lives: hits earn them, the more the fewer lives are left, and only in the first 30 waves
+const ram = () => { game.playerInvincible = 0; game.enemies = [new Enemy(game.playerX, game.playerY, "drone")]; game.update(); };
+const hearts = () => game.powerups.filter((p) => p.life).length;
+game.reset();
+game.wave = 3;
+game.weapon = 3;
+ram();
+for (let i = 0; i < 5; i++) shoot();
+assert.strictEqual(hearts(), 0, "one lost life is not enough");
+ram();
+for (let i = 0; i < 5; i++) shoot();
+assert.strictEqual(hearts(), 1, "the second one brings a heart");
+assert.strictEqual(game.powerups.length, 2, "and the lost upgrade comes back beside it");
+Object.assign(game.powerups.find((p) => p.life), { x: game.playerX, y: game.playerY });
+const { weapon } = game;
+game.update();
+assert(game.playerHp === 4 && hearts() === 0 && game.weapon === weapon, "a heart is a life, not an upgrade");
+game.reset();
+game.wave = 31;
+for (let i = 0; i < 4; i++) ram();
+for (let i = 0; i < 9; i++) shoot();
+assert(game.playerHp === 1 && hearts() === 0, "no hearts after wave 30");
+for (let wave = 1; wave < 35; wave++) {
+  for (let lost = 1; lost < 5; lost++) {
+    const share = RESCUE(wave, lost);
+    assert(share >= 0 && share <= 1 && share <= RESCUE(wave, lost + 1) && share >= RESCUE(wave + 1, lost), "help grows with the losses and fades with the waves");
+  }
+}
 
 // Escaped enemies come back with the next wave, still linked and inside the playfield
 game.reset();
@@ -334,7 +363,7 @@ game.pointerDown = false;
 assert.strictEqual(power[1], 2 * power[0], "level 1 fires at half rate");
 power.forEach((p, i) => assert(i === 0 || p > power[i - 1], `level ${i + 1} is no upgrade: ${power}`));
 
-// Energy buffer: pausing fills it, then shots come twice as fast until it is empty
+// Energy buffer: pausing fills it, then shots come 3.5 times as fast until it is empty
 const shots = (frames, trigger) => {
   const before = game.shotCount;
   for (let i = 0; i < frames; i++) { game.pointerDown = trigger(i); game.handleInput(); }
@@ -346,11 +375,13 @@ game.weapon = 2;
 assert.strictEqual(shots(84, hold), 12, "normal rate without energy");
 shots(300, release);
 assert.strictEqual(game.energy, 48, "buffer is full and capped");
-assert.strictEqual(shots(84, hold), 24, "double rate with energy");
+assert.strictEqual(shots(84, hold), 42, "3.5 times the rate with energy");
 shots(84, hold);
 assert.strictEqual(shots(84, hold), 12, "back to the normal rate when empty");
 shots(300, (i) => i % 6 < 3);
 assert.strictEqual(game.energy, 0, "tapping does not charge");
+const burst = shots(175, release) + shots(96, hold), steady = 271 / 7;
+assert(burst > 1.1 * steady && burst < 1.35 * steady, `bursts pay off, but only a little: ${burst} instead of ${steady} shots`);
 game.pointerDown = false;
 
 // A collected upgrade beyond level 8 brings the first wingman

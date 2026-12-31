@@ -55,7 +55,8 @@ const FPS = 60;              // logic runs in fixed 1/60 s steps
 const BLACK = "#000";
 const WHITE = "#fff";
 const GRAY = "rgb(100,100,100)";
-const GREEN = "rgb(0,255,100)";  // power-ups only (breaks the monochrome rule on purpose)
+const GREEN = "rgb(0,255,100)";  // upgrades only (breaks the monochrome rule on purpose)
+const RED = "rgb(255,60,60)";    // extra lives only (same exception)
 
 // Player
 const P_SPEED = 3;
@@ -66,10 +67,14 @@ const PLAYER_ACCEL = { side: 3.2, forward: 0.6, back: 1.1 };   // px/frame^2
 const PLAYER_MAX = { side: 24, forward: 8, back: 12 };       // px/frame
 const CONTROL_HP = (wave) => 26 * (wave - 12);   // armor of a control ship: grows like the firepower, lasts for two or three attacks
 const P_FIRE_CD = 7;         // frames between shots
-const ENERGY_MAX = 48;       // shots in the buffer, each one fired at double rate
-const ENERGY_CHARGE = 0.45;  // shots per frame while not firing: full after 2 s, empty after 2.8 s
+const BOOST = 3.5;           // how much faster buffered shots are fired: every 2 frames
+const ENERGY_MAX = 48;       // shots in the buffer
+const ENERGY_CHARGE = 0.3;   // shots per frame while not firing: full after 2.9 s, empty after 1.6 s. Charging faster makes bursts too strong
 const ENERGY_DELAY = 15;     // frames without a trigger before charging, so tapping does not fill it
 const P_HEALTH_MAX = 5;
+// Help for beginners: the share of a life that a hit gives back, depending on how many are lost by then.
+// From the second lost life on it is a whole one, at first. From wave 6 it fades evenly, gone by wave 31.
+const RESCUE = (wave, lost) => Math.min(1, lost / 2) * Math.min(1, Math.max(0, 31 - wave) / 26);
 const GUNS = 4;              // per ship
 const SHIP_MAX = 2 * GUNS;   // upgrade levels of the player: each new gun starts at half fire rate
 
@@ -383,6 +388,12 @@ function drawPowerup(x, y, t) {
   }
   polygon(pts, GREEN);
   rect(x - 1, y - 1, 2, 2, GREEN);
+}
+
+function drawLife(x, y, t) {
+  // Beating heart
+  const s = 1 + 0.25 * Math.max(0, Math.sin(t * 0.15));
+  polygon([[0, 6], [-6, 0], [-6, -3], [-3, -5], [0, -2], [3, -5], [6, -3], [6, 0]].map(([hx, hy]) => [x + s * hx, y + s * hy]), RED);
 }
 
 function drawWeaponLevel(level, x, y) {
@@ -776,9 +787,10 @@ class Particle {
 }
 
 class PowerUp {
-  constructor(x, y) {
+  constructor(x, y, life = false) {
     this.x = x;
     this.y = y;
+    this.life = life;   // an extra life instead of an upgrade
   }
 
   update() { this.y += 1.0; }
@@ -984,6 +996,7 @@ class Game {
     this.thrustY = 0;              // forward and backward thrust builds up, it cannot switch at once
     this.playerTilt = 0;
     this.playerHp = P_HEALTH_MAX;
+    this.rescue = 0;    // extra lives earned but not dropped yet
     this.playerFireCd = 0;
     this.energy = 0;
     this.idle = 0;       // frames since the trigger was released
@@ -1110,7 +1123,7 @@ class Game {
     this.fly();
 
     // Shooting
-    this.playerFireCd = Math.max(-0.5, this.playerFireCd - 1);  // half frames carry over: 3.5 = 4, 3, 4, 3
+    this.playerFireCd = Math.max(0, this.playerFireCd - 1);
     if (!k.has("Space") && !this.pointerDown) {
       this.idle += 1;
       if (this.idle > ENERGY_DELAY) this.energy = Math.min(ENERGY_MAX, this.energy + ENERGY_CHARGE);
@@ -1121,7 +1134,7 @@ class Game {
       this.fire();
       const boost = this.energy >= 1;
       this.energy = boost ? this.energy - 1 : 0;
-      this.playerFireCd += P_FIRE_CD * (this.weapon === 1 ? 2 : 1) / (boost ? 2 : 1);
+      this.playerFireCd += P_FIRE_CD * (this.weapon === 1 ? 2 : 1) / (boost ? BOOST : 1);
     }
   }
 
@@ -1206,7 +1219,10 @@ class Game {
     for (const p of [...this.powerups]) {
       if (this.ships().some((ship) => Math.abs(p.x - ship.x) < 12 && Math.abs(p.y - ship.y) < 12)) {
         remove(this.powerups, p);
-        if (this.weapon < waveSpec(this.wave)[0]) {
+        if (p.life) {
+          this.playerHp += 1;
+          this.rings.push(new Ring(this.playerX, this.playerY, 1));
+        } else if (this.weapon < waveSpec(this.wave)[0]) {
           this.weapon += 1;
           const ship = this.ships()[this.weapon <= SHIP_MAX ? 0 : 2 - this.weapon % 2];  // ring around the ship that got upgraded or just joined
           this.rings.push(new Ring(ship.x, ship.y, 1));
@@ -1253,6 +1269,10 @@ class Game {
           } else if (e.hp <= 0) {
             this.destroy(e, b.kind === "rocket");
             if (e.drop || this.missingUpgrades() > 0) this.powerups.push(new PowerUp(e.x, e.y));
+            else if (this.rescue >= 1) {
+              this.rescue -= 1;
+              this.powerups.push(new PowerUp(e.x, e.y, true));
+            }
             this.score += ENEMY_TYPES[e.etype].score;
           }
           break;
@@ -1266,6 +1286,7 @@ class Game {
         const reach = Math.max(10, ENEMY_TYPES[e.etype].w / 2);
         if (e.touches(this.playerX, this.playerY, reach, reach)) {
           this.playerHp -= 1;
+          this.rescue += RESCUE(this.wave, P_HEALTH_MAX - this.playerHp);
           // Lose one upgrade, but never fall further than one behind the wave
           if (this.weapon > Math.max(1, waveSpec(this.wave)[0] - 1)) this.weapon -= 1;
           this.playerInvincible = 60;
@@ -1397,7 +1418,7 @@ class Game {
     // Upgrades the player lacks for this wave and that are not already on their way.
     // Catching up: while this is above zero, every destroyed enemy drops one.
     const carried = this.enemies.filter((e) => e.drop).length;
-    return waveSpec(this.wave)[0] - this.weapon - this.powerups.length - carried;
+    return waveSpec(this.wave)[0] - this.weapon - this.powerups.filter((p) => !p.life).length - carried;
   }
 
   breakUp(e) {
@@ -1539,7 +1560,7 @@ class Game {
       else if (p.to) drawLightning([p.x, p.y], [p.x + p.to[0], p.y + p.to[1]], 1, this.frame);
       else drawParticle(p);
     }
-    for (const p of this.powerups) drawPowerup(p.x, p.y, this.frame);
+    for (const p of this.powerups) (p.life ? drawLife : drawPowerup)(p.x, p.y, this.frame);
     for (const b of this.bullets) drawBullet(b, this.frame);
     if (this.order) {
       // Radio links of the control ship: they flicker, and light up for the ships it sends to attack
