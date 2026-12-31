@@ -26,7 +26,7 @@ for (const [etype, { hp, score }] of Object.entries(ENEMY_TYPES)) {
     game.enemies = [ship];
     let hits = 0;
     while (game.enemies.length) {
-      for (const e of game.enemies) e.wait = Infinity;   // no attacks, only the breaking counts here
+      for (const e of game.enemies) Object.assign(e, { wait: Infinity, vx: 0, vy: 0 });   // hold still, only the breaking counts here
       const e = game.enemies[0], [cx, cy] = e.cells[0];
       game.bullets = [new Bullet(e.x + cx, e.y + cy + 8)];
       game.update();
@@ -117,6 +117,111 @@ for (const etype of ["drone", "sweeper"]) {
   assert(!side.diving && game.playerHp === 5, etype + " does not ram from the side");
 }
 
+// The fleet gets smarter with the waves. The player sits still, "wait" keeps the ship from attacking.
+const fly = (wave, frames, e, x = 240) => {
+  settle(0, e);
+  Object.assign(game, { wave, playerX: x, targetX: x });
+  const xs = [];
+  for (let i = 0; i < frames; i++) { game.update(); xs.push(e.x); }
+  return xs;
+};
+const calm = (x) => Object.assign(new Enemy(x, 60, "drone"), { wait: Infinity });
+assert(fly(3, 300, calm(245)).every((x) => x === 245), "wave 3: straight down, no wobbling");
+assert(fly(5, 300, calm(400)).every((x) => x === 400), "wave 5: no reason to dodge, no wobbling");
+const path = fly(5, 300, calm(245));
+assert(path.at(-1) > 275 && path.every((x, i) => !i || x >= path[i - 1] - 0.2), "wave 5: dodges once, to the near side");
+const reactsAfter = (wave) => fly(wave, 200, Object.assign(calm(245), { nerve: 1 })).findIndex((x) => x > 246);
+assert(reactsAfter(20) < reactsAfter(5) - 20, "reacts faster in later waves");
+const smuggler = attack("drone", 440, 100);
+fly(8, 1, smuggler, 60);
+for (let i = 0; i < 700 && !game.escaped.length; i++) game.update();   // stops before the next wave brings it back
+assert(game.playerHp === 5 && game.escaped.includes(smuggler), "wave 8: slips past far from the player");
+const caught = attack("drone", 440, 100);
+fly(8, 60, caught, 60);
+assert(caught.sneaking);
+game.playerX = game.targetX = 350;
+game.update();
+game.update();
+assert(!caught.sneaking && caught.diving, "attacks when the player cuts it off");
+// It learns the player's habit from a few attacks, and forgets it again
+const habit = (side, n) => {
+  for (let i = 0; i < n; i++) {
+    const e = attack("drone", 240, 200);
+    Object.assign(game, { enemies: [e], playerX: 240, targetX: 240, playerY: 600, targetY: 600, playerHp: 5 });
+    for (let f = 0; f < 600 && game.enemies.includes(e); f++) { if (e.mark !== null) game.playerX = 240 + 70 * side; game.update(); }
+  }
+  return game.habit[1];
+};
+game.reset();
+game.wave = 5;                         // watches from the start, uses it from SKILLS.learn on
+assert(habit(1, 8) > 40 && habit(-1, 12) < -40, "learns to which side the player dodges");
+
+// Mass: heavy ships take longer to get going, nobody changes speed abruptly, hits push light ships more
+const speedUp = (etype, level) => {
+  const [e] = settle(0, new Enemy(240, 100, etype, level));
+  e.vx = e.vy = 0;
+  e.plan = () => [2, 0];
+  let most = 0;
+  for (let i = 0; i < 20; i++) { const v = e.vx; game.update(); most = Math.max(most, Math.abs(e.vx - v)); }
+  assert(most < 0.13 && e.vx > 0, etype + " accelerates smoothly");
+  return e.vx;
+};
+const starts = [["drone", 0], ["sweeper", 0], ["heavy", 0], ["drone", 3], ["drone", 4]].map((ship) => speedUp(...ship));
+assert(starts.every((v, i) => !i || v < starts[i - 1]), "the heavier, the slower: " + starts);
+
+// The player's ship flies to the pointer: not at once, without overshooting, backward faster than forward
+const flight = (dx, dy) => {
+  game.reset();
+  game.playerY = game.targetY = 400;
+  const goal = [game.targetX = game.playerX + dx, game.targetY = game.playerY + dy];
+  let frames = 0;
+  while (Math.hypot(goal[0] - game.playerX, goal[1] - game.playerY) > 2) {
+    game.handleInput();
+    assert(++frames < 90, "arrives");
+    assert(Math.sign(dx) * (goal[0] - game.playerX) > -5 && Math.sign(dy) * (goal[1] - game.playerY) > -5, "hardly overshoots");
+  }
+  return frames;
+};
+// Shots leave in the direction of the nose: straight at rest, to the right while flying right
+const aim = (dx) => {
+  game.reset();
+  game.weapon = 8;
+  game.targetX = game.playerX + dx;
+  for (let i = 0; i < 8; i++) game.handleInput();
+  game.bullets = [];
+  game.shotCount = 2;   // the next one includes the rocket
+  game.fire();
+  const [left, right, sideLeft, sideRight, rocket] = game.bullets.map((b) => Math.atan2(b.vx, -b.vy));
+  assert([left, right, (sideLeft + sideRight) / 2, rocket].every((a) => Math.abs(a - game.playerTilt) < 1e-9), "all guns follow the nose");
+  return left;
+};
+assert(aim(0) === 0 && aim(200) > 0.2 && aim(-200) < -0.2 && Math.abs(aim(10)) < 0.06, "aims where the nose points");
+assert(flight(150, 0) > 10 && flight(0, 150) < flight(0, -150), "mass and asymmetry");
+// Reversing the thrust takes time: at full speed forward the ship slides on first
+game.reset();
+game.targetY = 0;
+for (let i = 0; i < 25; i++) game.handleInput();
+const turn = game.playerY;
+game.targetY = 600;
+for (let i = 0; i < 5; i++) game.handleInput();
+assert(game.playerY < turn - 15, "slides on after reversing");
+
+// Enemies the player got past fall back in front of them and attack again, near the bottom they leave
+for (const etype of ["drone", "sweeper"]) {
+  const [e] = settle(0, attack(etype, 290, 400));
+  game.playerY = game.targetY = 300;
+  let above = false, frames = 0;
+  while (!e.diving && frames++ < 900) {
+    game.update();
+    above ||= e.y < 200;
+    assert(above || game.playerHp === 5, etype + " does not ram on its way");
+  }
+  assert(above && e.diving, etype + " gets in front again and attacks");
+}
+const [leaving] = settle(0, attack("drone", 350, 560));
+for (let i = 0; i < 300 && !game.escaped.length; i++) game.update();
+assert(game.escaped.includes(leaving), "leaves at the bottom");
+
 // A control ship holds the small ships back, then sends both wings at once; without it they are on their own again
 const control = new Enemy(240, 100, "control");
 const wings = settle(100, control, ...[60, 120, 180, 300, 360, 420].map((x) => new Enemy(x, 60, "drone"))).slice(1);
@@ -128,6 +233,60 @@ assert.deepStrictEqual(volley.map((e) => e.wing).sort(), [-1, -1, -1, 1, 1, 1], 
 game.enemies = [...game.enemies].filter((e) => e !== control);
 game.update();
 assert(game.order === null && wings.every((e) => e.wing === 0), "command ends with the control ship");
+
+// Debris is thrown away from the player, also when the ship was diving at them from the side
+for (const [etype, x] of [["drone", 240], ["sweeper", 60], ["heavy", 420]]) {
+  const [e] = settle(0, new Enemy(x, 300, etype));
+  e.vy = 2.4;
+  let closer = 0, all = 0;
+  for (let i = 0; i < 100; i++) {
+    game.particles = [];
+    game.destroy(e);
+    for (const p of game.particles.filter((p) => p.pts || etype === "drone")) {   // squares leave dust
+      all++;
+      if (p.dx * (e.x - game.playerX) + p.dy * (e.y - game.playerY) < 0) closer++;
+    }
+  }
+  assert(closer < 0.2 * all, `${etype} debris flies away from the player: ${closer} of ${all} do not`);
+}
+
+// Explosions: every type leaves its own fragments, they vary, and nothing stays behind
+for (const etype of Object.keys(ENEMY_TYPES)) {
+  const looks = new Set();
+  for (let i = 0; i < 40; i++) {
+    game.reset();
+    game.wave = 1;
+    const e = new Enemy(240, 200, etype), other = new Enemy(100, 60, "drone");
+    game.enemies = [e, other];
+    e.hp = 1;
+    game.bullets = [200, 204, 208, 212].map((y) => new Bullet(240, y));
+    game.update();
+    assert(!game.enemies.includes(e) && game.score === ENEMY_TYPES[etype].score, etype + " is gone at once");
+    looks.add(game.particles.filter((p) => p.pts).map((p) => p.pts.length).join());
+    game.bullets = [];
+    for (let k = 0; k < 220; k++) { game.enemies = [other]; other.y = 60; other.diving = false; game.draw(); game.update(); }
+    assert(game.particles.every((p) => !p.pts && !p.to) && game.rings.length === 0 && !game.finale, etype + " leaves nothing behind");
+  }
+  if (etype !== "control") assert(looks.size >= 3, etype + " explosions vary");
+}
+
+// Squares crumble to pixel dust: all of it starts inside the hull, keeps the speed of the wreck, and nothing else is left
+for (let i = 0; i < 40; i++) {
+  const [e] = settle(0, new Enemy(240, 300, "drone"));
+  game.particles = [];
+  game.destroy(e);
+  const [vx, vy] = game.drift(e), dust = [];
+  for (let k = 0; k < 40; k++) {
+    for (const p of game.particles.filter((p) => !p.pts && !dust.includes(p))) dust.push(p);
+    if (k === 0) assert(dust.every((p) => Math.abs(p.x - e.x) + Math.abs(p.y - e.y) <= 4.01), "dust has the shape of the square");
+    game.enemies = [new Enemy(20, 20, "heavy")];
+    game.update();
+  }
+  assert.strictEqual(dust.length, 36, "every square turns into the same amount of dust");
+  assert(game.particles.every((p) => !p.pts), "no lines left");
+  const mean = (k) => dust.reduce((sum, p) => sum + p[k], 0) / dust.length;
+  assert(Math.hypot(mean("dx") - vx, mean("dy") - vy) < 0.8, "dust keeps the speed of the wreck");
+}
 
 // Every wave matches its table line, upgrades only drop below the wave's tier, endless waves grow
 const count = (n) => waveSpec(n).slice(1).flat().reduce((a, b) => a + b);
@@ -144,10 +303,11 @@ for (let n = 1; n <= 55; n++) {
   assert.strictEqual(game.enemies.filter((e) => e.etype === "control" && e.hp > 100).length, commanded ? 1 : 0, "control ship in wave " + n);
   if (commanded) {
     assert.strictEqual(count(n), count(n - 1) + 1, "same fleet in wave " + n);
-    // It arrives behind a first line and all heavies, and only then takes command
-    const boss = game.enemies.find((e) => e.etype === "control"), heavies = game.enemies.filter((e) => e.etype === "heavy");
-    assert(heavies.every((h) => h.y - h.halfH > boss.y + boss.halfH), "control ship behind the heavies in wave " + n);
-    assert(game.enemies.some((e) => heavies.every((h) => e.y > h.y + h.halfH)), "first line in wave " + n);
+    // It arrives early, right behind two heavies side by side, and only then takes command
+    const boss = game.enemies.find((e) => e.etype === "control");
+    const wall = game.enemies.filter((e) => e.etype === "heavy" && e.y - e.halfH > boss.y + boss.halfH);
+    assert(wall.length === 2 && Math.abs(wall[0].x - wall[1].x) < wall[0].halfW + wall[1].halfW + 7, "two guards in front in wave " + n);
+    assert(boss.y > -130, "control ship arrives early in wave " + n);
     game.update();
     assert(game.order === null, "no command before it arrives");
   }

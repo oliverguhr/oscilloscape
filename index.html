@@ -59,7 +59,12 @@ const GREEN = "rgb(0,255,100)";  // power-ups only (breaks the monochrome rule o
 
 // Player
 const P_SPEED = 3;
-const CONTROL_HP = (wave) => 20 * (wave - 12);   // armor of a control ship: grows like the firepower, lasts for two or three attacks
+// Everybody cruises forward at a constant speed: getting even faster is hard, dropping back is easy
+const PLAYER_TOP = 190;      // no further forward than this, so there is always room for enemies in front
+const BLAST = 1.7;           // px/frame, how fast the player's shots throw debris away from them
+const PLAYER_ACCEL = { side: 3.2, forward: 0.6, back: 1.1 };   // px/frame^2
+const PLAYER_MAX = { side: 24, forward: 8, back: 12 };       // px/frame
+const CONTROL_HP = (wave) => 26 * (wave - 12);   // armor of a control ship: grows like the firepower, lasts for two or three attacks
 const P_FIRE_CD = 7;         // frames between shots
 const ENERGY_MAX = 48;       // shots in the buffer, each one fired at double rate
 const ENERGY_CHARGE = 0.45;  // shots per frame while not firing: full after 2 s, empty after 2.8 s
@@ -71,22 +76,29 @@ const SHIP_MAX = 2 * GUNS;   // upgrade levels of the player: each new gun start
 // Bullets
 const B_SPEED = 8;
 const B_SIZE = 6;
+const SIDE_ANGLE = 0.185;    // of the side lasers (radians)
+const MAX_TILT = 0.6;        // how far the player's ship leans at full speed (radians)
 const R_SPEED = 5;           // rocket speed
 
 // Enemy defs (per cell)
 const ENEMY_TYPES = {
-  drone:   { w: 8,  h: 8,  hp: 1, score: 1 },
-  sweeper: { w: 12, h: 8,  hp: 2, score: 2 },
-  heavy:   { w: 16, h: 12, hp: 6, score: 5, shield: 14 },    // shield: its distance from the cell centers
-  control: { w: 32, h: 32, hp: 1, score: 50, shield: 23 },   // hp: see CONTROL_HP
+  drone:   { mass: 1, w: 8,  h: 8,  hp: 1, score: 1 },
+  sweeper: { mass: 2, w: 12, h: 8,  hp: 2, score: 2 },
+  heavy:   { mass: 5, w: 16, h: 12, hp: 6, score: 5, shield: 14 },    // shield: its distance from the cell centers
+  control: { mass: 60, w: 32, h: 32, hp: 1, score: 50, shield: 23 },   // hp: see CONTROL_HP
 };
 
 // How ships up to level 3 (index 2) act: how far they look for cover behind a heavy, how long they
-// wait before an attack (frames), how fast they dive and how sharply they turn
+// wait before an attack (frames), how fast they dive
 const PLANS = {
-  drone:   { cover: 240, wait: [240, 600], dive: 2.4, turn: 0.06 },   // swarm: hides, then darts straight out
-  sweeper: { cover: 160, wait: [150, 420], dive: 2.7, turn: 0.05 },   // hunter: closes in, swoops down in an arc
+  drone:   { cover: 240, wait: [240, 600], dive: 2.4 },   // swarm: keeps its lane, hides, then darts straight out
+  sweeper: { cover: 160, wait: [150, 420], dive: 2.7 },   // hunter: stalks beside the line of fire, swoops down in an arc
 };
+// The fleet gets smarter: the wave from which small ships master a trick. Before that they rush in headlong.
+const SKILLS = { dodge: 5, sneak: 8, learn: 12 };
+const SNEAK_SPEED = 1.5;
+const COMMIT = 140;          // distance at which an attacker stops following the player
+const REACTION = (wave) => Math.max(20, 60 - 3 * (wave - SKILLS.dodge));   // frames in the line of fire before a ship dodges
 
 // Ships as lists of cell offsets, one entry per level. Every level is made of copies of the
 // level below, and that is what it breaks into.
@@ -136,16 +148,16 @@ const WAVES = [
   [8, [6, 6, 3, 1], [0, 2, 1], [0, 2, 1]],
   [9, [4, 4, 3, 1], [0, 2, 1], [0, 1, 2]],                   // -> left wingman
   [9, [4, 4, 3, 1], [0, 2, 1], [0, 1, 2], [1]],              // same fleet, first control ship
-  [10, [6, 4, 0, 1], [0, 2, 0, 1], [0, 2, 1]],               // -> right wingman
-  [10, [6, 4, 0, 1], [0, 2, 0, 1], [0, 2, 1], [1]],
+  [10, [6, 4, 0, 1], [0, 2, 0, 1], [0, 1, 2]],               // -> right wingman
+  [10, [6, 4, 0, 1], [0, 2, 0, 1], [0, 1, 2], [1]],
   [11, [4, 6, 3, 2], [0, 0, 2], [0, 2, 0, 1]],               // first heavy of 8
   [11, [4, 6, 3, 2], [0, 0, 2], [0, 2, 0, 1], [1]],
-  [12, [10, 0, 0, 0, 1], [0, 4, 0], [0, 2, 0]],              // first giant drone cross (100)
-  [12, [10, 0, 0, 0, 1], [0, 4, 0], [0, 2, 0], [1]],
-  [13, [4, 4, 2, 4], [0, 2, 1], [0, 2, 0, 1]],
-  [13, [4, 4, 2, 4], [0, 2, 1], [0, 2, 0, 1], [1]],
-  [14, [6, 4, 4, 1], [0, 0, 3], [0, 2, 0, 0, 1]],            // first giant heavy (16)
-  [14, [6, 4, 4, 1], [0, 0, 3], [0, 2, 0, 0, 1], [1]],
+  [12, [10, 0, 0, 0, 1], [0, 4, 0], [0, 0, 2]],              // first giant drone cross (100)
+  [12, [10, 0, 0, 0, 1], [0, 4, 0], [0, 0, 2], [1]],
+  [13, [4, 4, 2, 4], [0, 2, 1], [0, 0, 1, 1]],
+  [13, [4, 4, 2, 4], [0, 2, 1], [0, 0, 1, 1], [1]],
+  [14, [6, 4, 4, 1], [0, 0, 3], [0, 0, 2, 0, 1]],            // first giant heavy (16)
+  [14, [6, 4, 4, 1], [0, 0, 3], [0, 0, 2, 0, 1], [1]],
   [15, [6, 6, 3, 2], [0, 0, 2, 2], [0, 2, 0, 1]],
   [15, [6, 6, 3, 2], [0, 0, 2, 2], [0, 2, 0, 1], [1]],
   [16, [8, 8, 4], [0, 0, 0, 0, 1], [0, 2, 2]],               // first giant sweeper (81)
@@ -163,6 +175,7 @@ const randint = (a, b) => a + Math.floor(Math.random() * (b - a + 1));  // inclu
 const gray = (v) => { v = Math.trunc(v); return `rgb(${v},${v},${v})`; };
 const center = (cells) => [0, 1].map((k) => cells.reduce((sum, c) => sum + c[k], 0) / cells.length);
 const limit = (v, max) => Math.max(-max, Math.min(max, v));
+const rotate = (pts, a) => pts.map(([x, y]) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)]);
 const remove = (list, x) => { const i = list.indexOf(x); if (i >= 0) list.splice(i, 1); };
 
 function line(x1, y1, x2, y2, color = WHITE, width = 1) {
@@ -200,55 +213,65 @@ function circle(x, y, r, color = WHITE) {
 
 // --- Draw functions ---
 
-function drawPlayer(x, y, flash = false) {
-  // Wireframe fighter triangle; blinks while invincible
+function drawPlayer(x, y, flash = false, tilt = 0) {
+  // Wireframe fighter triangle; blinks while invincible, rolls into its turns
   if (flash && Math.floor(performance.now() / 100) % 2) return;
-  polygon([[x, y - 10], [x - 8, y + 8], [x + 8, y + 8]]);
-  line(x, y - 4, x, y + 4);  // cockpit
+  const hull = rotate([[0, -10], [-8, 8], [8, 8], [0, -4], [0, 4]].map(([hx, hy]) => [hx * (1 - 0.7 * Math.abs(tilt)), hy]), tilt)
+    .map(([hx, hy]) => [x + hx, y + hy]);
+  polygon(hull.slice(0, 3));
+  line(...hull[3], ...hull[4]);  // cockpit
 }
 
-function drawEnergy(x, y, share) {
-  // Buffer gauge right below the ship, as wide as its hull
-  line(x - 8, y + 13, x + 8, y + 13, GRAY, 2);
-  if (share > 0) line(x - 8, y + 13, x - 8 + 16 * share, y + 13, WHITE, 2);
+function drawEnergy(x, y, share, tilt) {
+  // Buffer gauge at the tail of the ship, as wide as its hull
+  const [a, b, c] = rotate([[-8, 13], [16 * share - 8, 13], [8, 13]], tilt).map(([px, py]) => [x + px, y + py]);
+  line(...a, ...c, GRAY, 2);
+  if (share > 0) line(...a, ...b, WHITE, 2);
 }
 
-function drawBullet(x, y, kind = "laser", t = 0) {
-  // Thin vertical line; rockets get a flickering tail
-  if (kind === "rocket") {
-    line(x, y, x, y + 8);
+function drawBullet(b, t) {
+  // Thin line along the direction of flight; rockets get a flickering tail
+  const a = Math.atan2(b.vx, -b.vy);
+  const stroke = (...pts) => { const [[x1, y1], [x2, y2]] = rotate(pts, a); line(b.x + x1, b.y + y1, b.x + x2, b.y + y2); };
+  if (b.kind === "rocket") {
+    stroke([0, 0], [0, 8]);
     if (Math.floor(t / 3) % 2) {
-      line(x, y + 8, x - 2, y + 12);
-      line(x, y + 8, x + 2, y + 12);
+      stroke([0, 8], [-2, 12]);
+      stroke([0, 8], [2, 12]);
     } else {
-      line(x, y + 8, x, y + 12);
+      stroke([0, 8], [0, 12]);
     }
   } else {
-    line(x, y, x, y + B_SIZE);
+    stroke([0, 0], [0, B_SIZE]);
   }
 }
 
+// Outlines around the ship's center, also used for the fragments when it is destroyed
+const HULLS = {
+  drone: [[0, -4], [4, 0], [0, 4], [-4, 0]],                              // small diamond
+  sweeper: [[-6, -4], [6, -4], [0, 4]],                                   // nose towards the player
+  heavy: [[0, -6], [8, -3], [8, 3], [0, 6], [-8, 3], [-8, -3]],           // hexagon
+  control: [1, 3, 5, 7, 9, 11, 13, 15].map((k) => [14 * Math.cos(k * Math.PI / 8), 14 * Math.sin(k * Math.PI / 8)]),
+};
+const drawHull = (etype, x, y) => polygon(HULLS[etype].map(([hx, hy]) => [x + hx, y + hy]));
+
 function drawDrone(x, y) {
-  // Small diamond
-  polygon([[x, y - 4], [x + 4, y], [x, y + 4], [x - 4, y]]);
+  drawHull("drone", x, y);
 }
 
 function drawSweeper(x, y) {
-  // Triangle, nose towards the player
-  polygon([[x - 6, y - 4], [x + 6, y - 4], [x, y + 4]]);
+  drawHull("sweeper", x, y);
 }
 
 function drawHeavy(x, y) {
-  // Hexagon with inner line
-  polygon([[x, y - 6], [x + 8, y - 3], [x + 8, y + 3],
-           [x, y + 6], [x - 8, y + 3], [x - 8, y - 3]]);
+  drawHull("heavy", x, y);
   line(x - 6, y, x + 6, y);
 }
 
 function drawControl(x, y, t) {
   // Command ship: octagon with antennas and a turning radar beam
   const at = (r, a) => [x + r * Math.cos(a), y + r * Math.sin(a)];
-  polygon([1, 3, 5, 7, 9, 11, 13, 15].map((k) => at(14, k * Math.PI / 8)));
+  drawHull("control", x, y);
   circle(x, y, 7);
   for (const k of [1, 3, 5, 7]) line(...at(7, k * Math.PI / 4), ...at(18, k * Math.PI / 4));
   line(x, y, ...at(7, t * 0.06), WHITE, 1.5);
@@ -300,6 +323,10 @@ function drawEnemy(e, t) {
   const damage = n > 1 ? 1 - e.hp / e.maxHp : 0;
   const gap = damage * (2.5 + Math.sin(t * 1.3));
   const cells = e.pieces.flatMap((p) => p.cells.map(([x, y]) => [e.x + x + p.ux * gap, e.y + y + p.uy * gap]));
+  ctx.save();
+  ctx.translate(e.x, e.y);
+  ctx.rotate(e.tilt);
+  ctx.translate(-e.x, -e.y);
   for (const [x, y] of cells) ENEMY_DRAW[e.etype](x, y, t);
   if (e.shield) {
     drawShield(e);
@@ -312,6 +339,14 @@ function drawEnemy(e, t) {
     const s = 2 ** (e.level - 1);
     circle(e.x, e.y - 2.7 * s, 2 * s * (1 + 0.2 * Math.sin(t * (0.1 + 0.4 * damage))));
   }
+  ctx.restore();
+}
+
+function drawShard(p) {
+  const c = Math.cos(p.angle), s = Math.sin(p.angle);
+  // Tumbling wrecks flicker, so nobody mistakes them for a living enemy
+  const color = gray(p.burst ? (p.life % 6 < 3 ? 230 : 70) : 255 * p.life / p.maxLife);
+  polygon(p.pts.map(([x, y]) => [p.x + x * c - y * s, p.y + x * s + y * c]), color, p.width);
 }
 
 function drawParticle(p) {
@@ -416,16 +451,18 @@ class Star {
 }
 
 class Bullet {
-  constructor(x, y, vx = 0, kind = "laser") {
+  constructor(x, y, angle = 0, kind = "laser") {
+    const speed = kind === "laser" ? B_SPEED : R_SPEED;
     this.x = x;
     this.y = y;
-    this.vx = vx;
+    this.vx = speed * Math.sin(angle);
+    this.vy = -speed * Math.cos(angle);
     this.kind = kind;
   }
 
   update(enemies, particles) {
     this.x += this.vx;
-    this.y -= this.kind === "laser" ? B_SPEED : R_SPEED;
+    this.y += this.vy;
     if (this.kind === "rocket") {
       // Steer towards the nearest enemy ahead
       let target = null, best = 1e9;
@@ -443,8 +480,10 @@ class Bullet {
     }
   }
 
-  alive() { return this.y > -20; }
+  alive() { return this.y > -20 && this.x > -20 && this.x < W + 20; }
 }
+
+const zone = (x) => Math.min(2, Math.floor(3 * x / W));
 
 class Enemy {
   constructor(x, y, etype, level = 0, cells = SHAPES[etype][level]) {
@@ -464,94 +503,189 @@ class Enemy {
       const [cx, cy] = center(piece), d = Math.hypot(cx, cy) || 1;
       return { cells: piece, cx, cy, ux: cx / d, uy: cy / d };
     });
+    this.mass = ENEMY_TYPES[etype].mass * cells.length;
+    this.thrust = 0.09 / this.mass ** 0.35;             // big ships have bigger engines, but not in proportion
     this.phase = uniform(0, 6.28);
     this.vx = 0;
     this.vy = 0.5;
+    this.ax = 0;                                        // what the engines do right now
+    this.ay = 0;
+    this.tilt = 0;                                      // leans into its turns
+    this.spin = 0;
+    this.maxTilt = Math.min(0.6, 5 / this.halfW);       // the rim moves 5 px at most, so hits still match
+    this.seenX = W / 2;                                 // where it believes the player is, everybody reacts at their own pace
+    this.reaction = uniform(0.006, 0.025);
+    this.arc = 0;                                       // sideways swing at the start of an attack
+    this.regroup = false;                               // the player got past it, it has to get in front again
     this.tumble = 0;                                    // frames without control after breaking off
     this.cover = null;                                  // heavy this ship hides behind
     this.diving = false;
     this.aim = 0;                                       // sideways offset of the attack
     this.wing = 0;                                      // -1 left, 1 right, while under command
     this.guard = false;                                 // heavy that protects the control ship
-    this.lane = uniform(-250, 250);                     // place a drone keeps beside the player
+    this.lane = uniform(-250, 250);                     // its own distance, so ships with the same goal spread out
     this.wait = PLANS[etype] ? uniform(...PLANS[etype].wait) : 0;   // until it may attack
-    this.jitter = 1;
+    this.nerve = uniform(0.75, 1.3);                    // eager ships fly and react faster
+    this.alarm = 0;                                     // frames in the player's line of fire
+    this.dodge = 0;                                     // side it dodges to
+    this.sneaking = false;                              // slips past along the edge instead of attacking
+    this.mark = null;                                   // where the player was when its attack got close
     this.drop = false;                                  // carries a power-up
     this.speed = 0.5;
   }
 
   update(game) {
     this.phase += 0.04;
-    let want = [0, this.speed], turn = 0.05;
+    this.seenX += (game.playerX - this.seenX) * this.reaction;
+    this.arc *= 0.97;
+    let ax = 0, ay = (this.speed - this.vy) * 0.02;        // engines off: coasts
     if (this.tumble > 0) this.tumble -= 1;
-    else if (this.y > 0) [want, turn] = this.plan(game);   // above the screen they keep formation
-    this.vx += limit(want[0] - this.vx, turn);
-    this.vy += limit(want[1] - this.vy, turn);
+    else {
+      const [wx, wy] = this.y > 0 ? this.plan(game) : [0, this.speed];   // above the screen they keep formation
+      ax = (wx - this.vx) * 0.08;
+      ay = (wy - this.vy) * 0.08;
+      // The engines can only do so much against the mass, and less against the direction of travel
+      const cut = Math.min(1, this.thrust * (ay < 0 ? 0.7 : 1.3) / (Math.hypot(ax, ay) || 1));
+      ax *= cut;
+      ay *= cut;
+    }
+    this.ax += (ax - this.ax) * 0.15;                      // thrust builds up, it does not switch
+    this.ay += (ay - this.ay) * 0.15;
+    this.vx += this.ax;
+    this.vy += this.ay;
     this.x += this.vx;
     this.y += this.vy;
     // Stay on screen: escaped enemies return, so one stuck outside could never be shot
-    this.x = Math.max(this.halfW, Math.min(W - this.halfW, this.x));
+    const x = Math.max(this.halfW, Math.min(W - this.halfW, this.x));
+    if (x !== this.x) this.vx *= -0.3;
+    this.x = x;
+    // The nose follows the direction of flight, swinging like a damped spring
+    const lean = this.tumble ? 0 : limit(-Math.atan2(this.vx, Math.max(0, this.vy) + 1) * this.maxTilt * 1.2, this.maxTilt);
+    this.spin += (lean - this.tilt) * 0.02 - this.spin * 0.2;
+    this.tilt += this.spin;
   }
 
   plan(game) {
-    // Returns the wanted velocity and how quickly the ship may turn towards it
+    // Returns the wanted velocity, the engines do the rest
     const dx = game.playerX - this.x, dy = game.playerY - this.y, style = PLANS[this.etype];
+    // Velocity towards a point, slower the closer it gets
+    const towards = (x, y, max) => [limit((x - this.x) * 0.025, max), limit((y - this.y) * 0.025, max)];
     if (this.etype === "control") {
       // Hovers at the top, on the side away from the player
-      const x = game.playerX < W / 2 ? W * 0.7 : W * 0.3;
-      return [[limit((x - this.x) * 0.02, 0.4), limit((100 - this.y) * 0.05, 1.5)], 0.05];
+      return towards(this.seenX < W / 2 ? W * 0.7 : W * 0.3, 100 + 8 * Math.cos(this.phase * 1.2), 0.6);
     }
-    // Level with the player or past them: straight on, nobody rams from the side
-    if (dy < 60) return [this.diving ? [this.vx, this.vy] : [0, this.speed], 0.1];
     const order = game.order;
-    if (!style && order) return this.commandedHeavy(game);
+    if (order && this.guard) return this.commandedHeavy(game, towards);
+    // Behind the player: near the bottom it leaves the screen, further up it gets in front again
+    if (this.mark !== null && dy < 0) game.learn(this);
+    if (dy < (this.diving ? -30 : 60)) this.regroup = !this.sneaking && this.y < H - (this.regroup ? 40 : 140);
+    else if (dy > 230 || this.y < 45) this.regroup = false;
+    if (this.regroup) return this.fallBack(game, dx, dy);
+    // Level with the player or past them: straight on, nobody rams from the side
+    if (dy < 60) return this.diving ? [this.vx, this.vy] : [0, this.sneaking ? SNEAK_SPEED : this.speed];
+    if (!style && order) return this.commandedHeavy(game, towards);
     // Heavies slowly move in front of the player and shield the others
-    if (!style) return [[limit(dx * 0.01, 0.25), this.speed], 0.02];
+    if (!style) return [limit((this.seenX - this.x) * 0.01, 0.3), this.speed];
 
-    if (this.level < 3) {
-      if (this.diving) {
-        const d = Math.hypot(dx + this.aim, dy), v = (style.dive + this.speed - 0.5) * (1 - 0.15 * this.level);
-        if (game.frame % 3 === 0) game.particles.push(new Particle(this.x, this.y - this.halfH, 0.6, 14, 1));
-        return [[(dx + this.aim) / d * v + this.sidestep(game.enemies) * 2, dy / d * v], style.turn];
-      }
-      if (!order) this.wait -= 1;
-      if (!order && this.wait <= 0 && dy > 150 && Math.abs(dx) < dy * 0.6 && game.divers < Math.min(6, 1 + Math.floor(game.wave / 5))) {
-        this.diving = true;
-        this.cover = null;
-        game.divers += 1;
-        if (this.etype === "sweeper") this.vx = dx > 0 ? -1.5 : 1.5;   // swing out first
-      } else if (this.findCover(game)) {
-        const { x, y, vy, halfW, halfH } = this.cover, w = 2 * this.halfW + 6, h = 2 * this.halfH + 6;
-        const columns = Math.max(1, Math.floor(2 * halfW / w));
-        const slotX = x + (this.slot % columns - (columns - 1) / 2) * w;
-        const slotY = y - halfH - h / 2 - 4 - Math.floor(this.slot / columns) * h;
-        return [[limit((slotX - this.x) * 0.06, 1.5), vy + limit((slotY - this.y) * 0.05, 1)], 0.12];
-      } else if (order) {
-        // Under command without cover: hold a position on the own flank and wait for the signal
-        const x = game.playerX + this.wing * (120 + Math.abs(this.lane) * 0.5), y = game.playerY - 470 + Math.abs(this.lane) * 0.5;
-        return [[limit((x - this.x) * 0.03, 1.5) + this.sidestep(game.enemies) * 0.5, limit((y - this.y) * 0.05, 1)], 0.1];
-      }
+    const step = this.sidestep(game.enemies);
+    // Giants are too heavy for tricks, they close in slowly
+    if (this.level > 2) return [limit((this.seenX - this.x) * 0.008, 0.3) + step, this.speed];
+
+    if (this.diving) {
+      // From SKILLS.learn on it aims beside the player, where they usually dodge to
+      const habit = game.wave >= SKILLS.learn && !this.aim ? game.habit[zone(game.playerX)] : 0;
+      if (dy < COMMIT) this.mark ??= game.playerX;       // from here on it goes for this point
+      const tx = (this.mark ?? game.playerX) - this.x + this.aim + this.arc + habit, d = Math.hypot(tx, dy), v = (style.dive + this.speed - 0.5) * (1 - 0.15 * this.level);
+      if (game.frame % 3 === 0) game.particles.push(new Particle(this.x, this.y - this.halfH, 0.6, 14, 1));
+      return [tx / d * v + step, dy / d * v];
+    }
+    if (this.sneaking) {
+      // Caught: turns on the player instead
+      if (Math.abs(dx) < 150) this.sneaking = false;
+      else return [towards(dx > 0 ? this.halfW + 12 : W - this.halfW - 12, 0, 1.6)[0] + step, SNEAK_SPEED];
     }
 
-    // On the way down: squares hop step by step to their own place around the player,
-    // triangles glide in wide curves towards the player
-    const agile = this.level < 3 ? 1 : 0.4, step = this.sidestep(game.enemies);
-    if (this.etype === "drone") {
-      const way = dx + this.lane, side = Math.abs(way) > 40 ? Math.sign(way) : Math.sign(Math.sin(this.phase * this.jitter));
-      return [[Math.max(0, Math.sin(this.phase * 2 * this.jitter)) ** 3 * 2.6 * side * agile + step, this.speed], 0.25];
+    // Its turn: far from the player it slips past along the edge, close enough in front of them it rams
+    if (!order) this.wait -= 1;
+    const ready = !order && this.wait <= 0;
+    if (ready && game.wave >= SKILLS.sneak && Math.abs(dx) > Math.max(170, W * 0.22) && game.sneakers < Math.floor(game.wave / SKILLS.sneak)) {
+      this.sneaking = true;
+      this.cover = null;
+      game.sneakers += 1;
+    } else if (ready && dy > 130 && Math.abs(dx) < dy * 0.75 && game.divers < Math.min(6, 1 + Math.floor(game.wave / 5))) {
+      this.diving = true;
+      this.cover = null;
+      game.divers += 1;
+      if (this.etype === "sweeper") this.arc = dx > 0 ? -200 : 200;   // swing out first
+    } else if (this.findCover(game)) {
+      const { x, y, vx, vy, halfW, halfH } = this.cover, w = 2 * this.halfW + 6, h = 2 * this.halfH + 6;
+      const columns = Math.max(1, Math.floor(2 * halfW / w));
+      const slotX = x + (this.slot % columns - (columns - 1) / 2) * w;
+      const slotY = y - halfH - h / 2 - 4 - Math.floor(this.slot / columns) * h;
+      const [wx, wy] = towards(slotX, slotY, 1.3);
+      return [vx + wx, vy + wy];
     }
-    return [[(Math.sin(this.phase) * 1.5 + limit(dx * 0.01, 0.6)) * agile + step, this.speed + Math.cos(this.phase * 2) * 0.25 * agile], 0.1];
+
+    // Player far up: hold the height in front of them until it is time to attack, instead of sinking past
+    let down = this.speed * this.nerve;
+    if (dy < 200 && game.playerY < H - 160) {
+      down = 0;
+      this.wait = Math.min(this.wait, 60);
+    }
+    const dodge = this.evade(game, dy);
+    if (dodge) return [dodge + step, down];
+    if (order) {
+      // Under command without cover: keep to the own flank and wait for the signal
+      const far = Math.abs(this.lane) * 0.5;
+      const [wx, wy] = towards(this.seenX + this.wing * (130 + far), Math.max(50, game.playerY - 470 + far), 1.1);
+      return [wx + 0.5 * step, wy];
+    }
+    // Close in to attack; until then triangles stalk the player from the side, squares keep their lane
+    if (ready) return [(Math.abs(dx) > dy * 0.6 ? limit(dx * 0.02, 1.3) : 0) + step, down];
+    if (this.etype === "sweeper" && game.wave >= SKILLS.dodge) {
+      return [limit((this.seenX - Math.sign(dx) * (110 + 0.4 * Math.abs(this.lane)) - this.x) * 0.02, 1.2) + step, down];
+    }
+    return [step, down];
   }
 
-  commandedHeavy(game) {
+  evade(game, dy) {
+    // Sideways speed out of the player's line of fire, after the reaction time
+    const off = this.x - game.playerX - Math.tan(game.playerTilt) * dy, reach = this.halfW + 28;
+    if (game.wave < SKILLS.dodge || Math.abs(off) > reach + (this.dodge ? 14 : 0)) {
+      this.alarm = this.dodge = 0;
+      return 0;
+    }
+    this.alarm += 1;
+    if (this.alarm < REACTION(game.wave) / this.nerve) return 0;
+    this.dodge ||= off < 0 ? -1 : 1;
+    const x = this.x + this.dodge * reach;
+    if (x > 0 && x < W) return this.dodge * 1.8;
+    this.wait = 0;                       // cornered: attack is the best defense
+    return 0;
+  }
+
+  fallBack(game, dx, dy) {
+    // Makes room to the side first, then climbs past the player at a distance
+    this.wait = this.diving ? uniform(60, 180) : Math.min(this.wait, 90);
+    this.diving = false;
+    this.cover = null;
+    const clear = this.halfW + 110, fits = (s) => { const x = game.playerX + s * clear; return x > this.halfW && x < W - this.halfW; };
+    let side = dx > 0 ? -1 : 1;
+    if (!fits(side)) side = -side;   // no room at the edge: pass below to the other side
+    const beside = -dx * side;       // how far out it already is on that side
+    const climb = beside > clear * 0.75 ? -1.5 : dy > -(this.halfH + 70) ? 1 : 0;
+    const across = beside > 0 || climb <= 0 ? limit((game.playerX + side * (clear + 10 + 0.25 * Math.abs(this.lane)) - this.x) * 0.03, 1.6) : 0;
+    return [across, climb];
+  }
+
+  commandedHeavy(game, towards) {
     // Guards stay in front of the control ship, the others lead the two wings and advance slowly
     const { control } = game.order;
     if (this.guard) {
-      const x = control.x + this.wing * (this.halfW + 3), y = control.y + control.halfH + this.halfH + 8;
-      return [[limit((x - this.x) * 0.05, 1.2), limit((y - this.y) * 0.05, 1)], 0.1];
+      const [wx, wy] = towards(control.x + this.wing * (this.halfW + 3), control.y + control.halfH + this.halfH + 8, 1);
+      return [control.vx + wx, control.vy + wy];
     }
-    const x = game.playerX + this.wing * 170;
-    return [[limit((x - this.x) * 0.02, 0.8), this.y < game.playerY - 340 ? this.speed : 0.15], 0.05];
+    return [towards(this.seenX + this.wing * 170, 0, 0.7)[0], this.y < game.playerY - 340 ? this.speed : 0.15];
   }
 
   findCover(game) {
@@ -585,15 +719,17 @@ class Enemy {
   }
 
   split() {
-    // Pieces kick apart: sweepers swing out of step, drones get jumpier.
+    // Pieces kick apart and then each follows its own goal.
     // Only one piece keeps the power-up, so a cluster never drops more than one.
     return this.pieces.map(({ cells, cx, cy, ux, uy }, i) => {
       const e = new Enemy(this.x + cx, this.y + cy, this.etype, this.level - 1, cells.map(([x, y]) => [x - cx, y - cy]));
-      e.vx = this.vx + 1.5 * ux;
-      e.vy = this.vy + 1.5 * uy;
+      const kick = 0.8 / e.mass ** 0.15;
+      e.vx = this.vx + kick * ux;
+      e.vy = this.vy + kick * uy - 0.4;     // the shots that broke the ship push its pieces back
+      e.spin = uniform(-0.35, 0.35) * e.maxTilt;
+      e.seenX = this.seenX;
       e.tumble = 40;
       e.phase = this.phase + i * 2 * Math.PI / this.pieces.length;
-      e.jitter = 2;
       e.speed = this.speed;
       e.drop = this.drop && i === 0;
       return e;
@@ -622,7 +758,7 @@ class Particle {
     this.x = x;
     this.y = y;
     const angle = uniform(0, Math.PI * 2);
-    const speed = uniform(0.5, speedMax);
+    const speed = uniform(0.3, 0.7 * speedMax);
     this.dx = Math.cos(angle) * speed;
     this.dy = Math.sin(angle) * speed;
     this.maxLife = randint(Math.floor(lifeMax / 2), lifeMax);
@@ -634,8 +770,6 @@ class Particle {
     this.x += this.dx;
     this.y += this.dy;
     this.life -= 1;
-    this.dx *= 0.96;
-    this.dy *= 0.96;
   }
 
   alive() { return this.life > 0; }
@@ -651,6 +785,65 @@ class PowerUp {
 
   alive() { return this.y < H + 10; }
 }
+
+class Shard {
+  // Fragment of a ship: keeps its shape, spins away and fades (or bursts at the end)
+  constructor(x, y, pts, dx, dy, spin, life, width = 1, burst = false) {
+    const [cx, cy] = center(pts);
+    this.x = x + cx;
+    this.y = y + cy;
+    this.pts = pts.map(([px, py]) => [px - cx, py - cy]);
+    this.dx = dx;
+    this.dy = dy;
+    this.angle = 0;
+    this.spin = spin;
+    this.life = this.maxLife = life;
+    this.width = width;
+    this.burst = burst;
+  }
+
+  update() {
+    this.x += this.dx;
+    this.y += this.dy;
+    this.angle += this.spin;
+    this.life -= 1;
+  }
+
+  alive() { return this.life > 0; }
+}
+
+class Bolt {
+  // Short lightning from a bursting shield
+  constructor(x, y, reach) {
+    const a = uniform(0, Math.PI * 2);
+    this.x = x;
+    this.y = y;
+    this.to = [reach * Math.cos(a), reach * Math.sin(a)];
+    this.life = randint(6, 18);
+  }
+
+  update() { this.life -= 1; }
+
+  alive() { return this.life > 0; }
+}
+
+// How the fragments of a ship fly apart: speed, spin, life in frames
+const WRECKS = {
+  drone:   { speed: 0.5, spin: 0.3, life: 20 },    // light: whirls apart, then crumbles to dust
+  sweeper: { speed: 0.8, spin: 0.12, life: 55 },
+  heavy:   { speed: 0.4, spin: 0.03, life: 80 },   // heavy: drifts apart slowly
+  control: { speed: 1.2, spin: 0.06, life: 110 },
+};
+const FINALE = 50;           // frames a control ship burns before it blows up
+
+const edges = (pts) => pts.map((p, i) => [p, pts[(i + 1) % pts.length]]);
+function halves(pts) {
+  // Cut through a random corner
+  const k = randint(0, pts.length - 1), p = [...pts.slice(k), ...pts.slice(0, k)], m = Math.ceil(p.length / 2);
+  if (p.length % 2) p.splice(m, 0, center([p[m - 1], p[m]]));
+  return [p.slice(0, m + 1), [...p.slice(m), p[0]]];
+}
+const quarters = (square) => square.map(([cx, cy]) => square.map(([x, y]) => [(cx + x) / 2, (cy + y) / 2]));
 
 class Ring {
   // Expanding shockwave circle for explosions
@@ -692,16 +885,17 @@ function makeWave(waveNum) {
   }));
   enemies.sort((a, b) => b.hp - a.hp);
 
-  // A control ship stays behind cover: a first line attacks, then the heavies come as a closed
-  // wall with its guards in the middle (the strongest but the giant), and right behind them the control ship
+  // A control ship comes early and under cover: two heavies side by side with a few small ships,
+  // right behind them the control ship with the rest, the giants last because they hold up everything
   const control = enemies.find((e) => e.etype === "control");
-  let lines = [enemies];
+  let lines = [enemies], guards = [];
   if (control) {
     control.hp = control.maxHp = CONTROL_HP(waveNum);
-    const heavies = enemies.filter((e) => e.etype === "heavy").sort((a, b) => (a.level > 3) - (b.level > 3));
-    const others = enemies.filter((e) => e !== control && e.etype !== "heavy");
-    const first = others.filter((e, i) => e.level > 2 || i % 4 === 0);
-    lines = [first, heavies, [control, ...others.filter((e) => !first.includes(e))]];
+    guards = enemies.filter((e) => e.etype === "heavy" && e.level < 4).slice(0, 2);
+    const vanguard = enemies.filter((e) => PLANS[e.etype] && e.level < 3).filter((_, i) => i % 3 === 0).slice(0, 4);
+    const giants = enemies.filter((e) => e.level > 3);
+    const front = [...guards, ...vanguard];
+    lines = [front, [control, ...enemies.filter((e) => e !== control && !front.includes(e) && !giants.includes(e))], giants];
   }
 
   // From the second endless round on, every round also flies faster to match the wingmen
@@ -721,18 +915,20 @@ function makeWave(waveNum) {
       width += 2 * e.halfW;
       i += 1;
     }
-    const halfH = Math.max(...row.map((e) => e.halfH)) + 12;
-    const gap = control && line === lines[1] ? 6 : (span - width) / row.length;
-    let x = (W - width - gap * (row.length - 1)) / 2;
+    const halfH = Math.max(...row.map((e) => e.halfH)) + (control ? 4 : 12);
+    const pair = row.includes(guards[0]) ? 1 : 0;   // the guards form a closed wall
+    const gap = (span - width - 6 * pair) / (row.length - pair);
+    let x = (W - span + gap) / 2;
     y -= halfH;
     row.forEach((e, k) => {
       e.vy = e.speed = speed;
       e.x = x + e.halfW;
       e.y = y + (single && waveNum > 2 ? (Math.abs(k / (row.length - 1 || 1) - 0.5) - 0.5) * 40 : 0);
-      x += 2 * e.halfW + gap;
+      x += 2 * e.halfW + (guards.includes(e) && guards.includes(row[k + 1]) ? 6 : gap);
     });
     y -= halfH;
   }
+  if (control) control.x = (guards[0].x + guards[1].x) / 2;
   return enemies;
 }
 
@@ -781,6 +977,12 @@ class Game {
   reset() {
     this.playerX = W / 2;
     this.playerY = H - 40;
+    this.targetX = this.playerX;   // where the pointer wants the ship
+    this.targetY = this.playerY;
+    this.playerVx = 0;
+    this.playerVy = 0;
+    this.thrustY = 0;              // forward and backward thrust builds up, it cannot switch at once
+    this.playerTilt = 0;
     this.playerHp = P_HEALTH_MAX;
     this.playerFireCd = 0;
     this.energy = 0;
@@ -790,9 +992,11 @@ class Game {
     this.enemies = [];
     this.order = null;   // plan of the control ship while it is alive
     this.escaped = [];   // left the screen alive; back with the next wave
+    this.habit = [0, 0, 0];   // how far the player usually dodges in each third of the screen
     this.particles = [];
     this.powerups = [];
     this.rings = [];
+    this.finale = null;  // destroyed control ship that is about to blow up
     this.stars = [];
     this.weapon = 1;
     this.shotCount = 0;
@@ -829,7 +1033,9 @@ class Game {
         }
       }
       this.playerX = Math.max(10, Math.min(W - 10, this.playerX * sx));
-      this.playerY = Math.max(20, Math.min(H - 16, this.playerY * sy));  // room for the gauge below
+      this.playerY = Math.max(PLAYER_TOP, Math.min(H - 16, this.playerY * sy));  // room for the gauge below
+      this.targetX = this.playerX;
+      this.targetY = this.playerY;
       this.syncStars();
     }
   }
@@ -862,8 +1068,8 @@ class Game {
     window.addEventListener("pointermove", (e) => {
       if (this.paused || this.gameOver) return;
       const v = this.view;
-      this.playerX = (e.clientX * v.dpr - v.ox) / v.scale;
-      this.playerY = (e.clientY * v.dpr - v.oy) / v.scale;
+      this.targetX = (e.clientX * v.dpr - v.ox) / v.scale;
+      this.targetY = (e.clientY * v.dpr - v.oy) / v.scale;
     });
     canvas.addEventListener("pointerdown", (e) => {
       e.preventDefault();
@@ -893,12 +1099,15 @@ class Game {
     const k = this.keys;
 
     // Movement
-    if (k.has("ArrowLeft"))  this.playerX -= P_SPEED;
-    if (k.has("ArrowRight")) this.playerX += P_SPEED;
-    if (k.has("ArrowUp"))    this.playerY -= P_SPEED;
-    if (k.has("ArrowDown"))  this.playerY += P_SPEED;
-    this.playerX = Math.max(10, Math.min(W - 10, this.playerX));
-    this.playerY = Math.max(20, Math.min(H - 16, this.playerY));
+    // Arrow keys keep the target a little ahead of the ship, so it coasts to a stop when released
+    const ahead = 6 * P_SPEED;
+    if (k.has("ArrowLeft"))  this.targetX = this.playerX - ahead;
+    if (k.has("ArrowRight")) this.targetX = this.playerX + ahead;
+    if (k.has("ArrowUp"))    this.targetY = this.playerY - 3 * ahead;
+    if (k.has("ArrowDown"))  this.targetY = this.playerY + 3 * ahead;
+    this.targetX = Math.max(10, Math.min(W - 10, this.targetX));
+    this.targetY = Math.max(PLAYER_TOP, Math.min(H - 16, this.targetY));
+    this.fly();
 
     // Shooting
     this.playerFireCd = Math.max(-0.5, this.playerFireCd - 1);  // half frames carry over: 3.5 = 4, 3, 4, 3
@@ -916,13 +1125,30 @@ class Game {
     }
   }
 
+  fly() {
+    // The ship has mass: it accelerates towards the target and brakes in time
+    const dx = this.targetX - this.playerX, dy = this.targetY - this.playerY;
+    const { side, forward, back } = PLAYER_ACCEL;
+    const speed = (d, brake, max, ease) => Math.sign(d) * Math.min(max, Math.sqrt(2 * brake * Math.abs(d)) * 0.7, Math.abs(d) * ease);
+    const wantY = dy < 0 ? speed(dy, back, PLAYER_MAX.forward, 0.08) : speed(dy, forward, PLAYER_MAX.back, 0.08);
+    this.playerVx += limit(speed(dx, side, PLAYER_MAX.side, 0.5) - this.playerVx, side);
+    this.thrustY += (Math.max(-forward, Math.min(back, wantY - this.playerVy)) - this.thrustY) * 0.3;
+    this.playerVy += this.thrustY;
+    this.playerX = Math.max(10, Math.min(W - 10, this.playerX + this.playerVx));
+    this.playerY = Math.max(PLAYER_TOP, Math.min(H - 16, this.playerY + this.playerVy));
+    // Shots follow the nose, so small corrections hardly tilt the ship and only fast flight does
+    const fast = Math.min(1, Math.abs(this.playerVx) / 16);
+    this.playerTilt += (Math.sign(this.playerVx) * MAX_TILT * fast ** 1.5 - this.playerTilt) * 0.25;
+  }
+
   ships() {
     // The player, then two wingmen that take turns getting one more gun
     const extra = Math.max(0, this.weapon - SHIP_MAX);
     const levels = [Math.min(SHIP_MAX, this.weapon), 2 * Math.ceil(extra / 2), 2 * Math.floor(extra / 2)];
     return [[0, 0], [-26, 14], [26, 14]].map(([dx, dy], i) => ({
-      x: this.playerX + dx,
-      y: Math.min(H - 10, this.playerY + dy),
+      // Wingmen follow with a short delay
+      x: this.playerX + dx - (i ? limit(this.playerVx * 0.5, 7) : 0),
+      y: Math.min(H - 10, this.playerY + dy - (i ? limit(this.playerVy * 0.5, 5) : 0)),
       level: levels[i],
     })).filter((ship) => ship.level > 0);
   }
@@ -932,18 +1158,22 @@ class Game {
     for (const { x, y, level } of this.ships()) {
       // Odd levels: the newest gun only joins every other shot
       const guns = Math.max(1, Math.floor((level + this.shotCount % 2) / 2));
-      const py = y - 10;
+      // Guns are fixed to the hull: shots leave the muzzle in the direction the nose points
+      const shoot = (side, angle = 0, kind) => {
+        const [[mx, my]] = rotate([[side, -10]], this.playerTilt);
+        this.bullets.push(new Bullet(x + mx, y + my, this.playerTilt + angle, kind));
+      };
       if (guns >= 2) {
-        this.bullets.push(new Bullet(x - 5, py));
-        this.bullets.push(new Bullet(x + 5, py));
+        shoot(-5);
+        shoot(5);
       } else {
-        this.bullets.push(new Bullet(x, py));
+        shoot(0);
       }
       if (guns >= 3) {
-        this.bullets.push(new Bullet(x - 7, py, -1.5));
-        this.bullets.push(new Bullet(x + 7, py, 1.5));
+        shoot(-7, -SIDE_ANGLE);
+        shoot(7, SIDE_ANGLE);
       }
-      if (guns >= 4 && this.shotCount % 3 === 0) this.bullets.push(new Bullet(x, py, 0, "rocket"));
+      if (guns >= 4 && this.shotCount % 3 === 0) shoot(0, 0, "rocket");
     }
   }
 
@@ -959,6 +1189,7 @@ class Game {
     this.bullets = this.bullets.filter((b) => b.alive());
 
     this.divers = this.enemies.filter((e) => e.diving && e.y < this.playerY).length;
+    this.sneakers = this.enemies.filter((e) => e.sneaking).length;
     this.command();
     for (const e of this.enemies) e.update(this);
     this.separate();
@@ -997,7 +1228,13 @@ class Game {
     }
 
     for (const p of this.particles) p.update();
+    const burst = this.particles.filter((p) => p.burst && !p.alive());
     this.particles = this.particles.filter((p) => p.alive());
+    for (const p of burst) {
+      if (p.burst === "dust") this.crumble(p.x, p.y, rotate(p.pts, p.angle), [p.dx, p.dy]);
+      else this.explode(p.x, p.y, false, [p.dx, p.dy]);
+    }
+    this.updateFinale();
 
     // --- Collisions ---
     // Bullets hit enemies
@@ -1005,13 +1242,16 @@ class Game {
       for (const e of [...this.enemies]) {
         if (e.hitBy(b)) {
           remove(this.bullets, b);
-          e.hp -= b.kind === "rocket" ? 3 : 1;
+          const hit = b.kind === "rocket" ? 3 : 1;
+          e.hp -= hit;
+          // Every hit pushes the ship back and turns it, the lighter the more
+          e.vy -= 0.3 * hit / e.mass;
+          e.spin -= 0.1 * hit * limit((b.x - e.x) / e.halfW, 1) * e.maxTilt;
           for (let i = 0; i < 3; i++) this.particles.push(new Particle(b.x, b.y));  // hit spark
           if (e.hp <= 0 && e.cells.length > 1) {
             this.breakUp(e);
           } else if (e.hp <= 0) {
-            remove(this.enemies, e);
-            this.explode(e.x, e.y, b.kind === "rocket");
+            this.destroy(e, b.kind === "rocket");
             if (e.drop || this.missingUpgrades() > 0) this.powerups.push(new PowerUp(e.x, e.y));
             this.score += ENEMY_TYPES[e.etype].score;
           }
@@ -1035,8 +1275,7 @@ class Game {
           } else if (e.etype === "control") {
             e.hp = Math.max(1, e.hp - 20);  // too well armored to be rammed to death
           } else {
-            remove(this.enemies, e);
-            this.explode(e.x, e.y);
+            this.destroy(e);
           }
           if (this.playerHp <= 0) {
             this.gameOver = true;
@@ -1046,6 +1285,14 @@ class Game {
         }
       }
     }
+  }
+
+  learn(e) {
+    // An attacker just got past: remember to which side the player dodged, for each third of the screen.
+    // A running average needs only a handful of attacks and forgets old habits again.
+    const z = zone(e.mark);
+    this.habit[z] += (limit(this.playerX - e.mark, 90) - this.habit[z]) * 0.25;
+    e.mark = null;
   }
 
   spawnWave() {
@@ -1058,6 +1305,8 @@ class Game {
       e.vx = 0;
       e.vy = e.speed;
       e.diving = false;
+      e.sneaking = false;
+      e.mark = null;
       e.aim = 0;
       e.wait = uniform(...(PLANS[e.etype]?.wait ?? [0, 0]));
     }
@@ -1105,7 +1354,7 @@ class Game {
     if (order.timer > 0) return;
     const ready = (wing) => small.filter((e) => {
       const dy = this.playerY - e.y;
-      return e.wing === wing && !e.diving && !e.tumble && e.y > 0 && dy > 200 && Math.abs(this.playerX - e.x) < dy * 0.8;
+      return e.wing === wing && !e.diving && !e.tumble && !e.regroup && e.y > 0 && dy > 130 && Math.abs(this.playerX - e.x) < dy * 0.8;
     }).sort((a, b) => b.y - a.y).slice(0, 3 + Math.floor((this.wave - 21) / 6));
     const wings = [ready(-1), ready(1)], divers = wings.flat();
     order.timer = divers.length ? 140 : 20;
@@ -1115,26 +1364,34 @@ class Game {
     // The first ship of each wing goes for the player, the others cut off the way out
     for (const wing of wings) wing.forEach((e, k) => {
       e.diving = true;
+      e.sneaking = false;
       e.cover = null;
       e.aim = e.wing * (6 + 34 * k);
+      e.arc = e.wing * 170;                // both wings swing in from outside
     });
   }
 
   separate() {
-    // Ships never slide over each other: they push apart, and the smaller one gives way
+    // Ships never slide over each other: close to each other they push apart like springs,
+    // lose their closing speed, and the lighter one gives way
     this.enemies.forEach((a, i) => {
       for (let j = i + 1; j < this.enemies.length; j++) {
         const b = this.enemies[j], dx = b.x - a.x, dy = b.y - a.y;
-        const ox = a.halfW + b.halfW + 4 - Math.abs(dx), oy = a.halfH + b.halfH + 4 - Math.abs(dy);
+        const ox = a.halfW + b.halfW + 6 - Math.abs(dx), oy = a.halfH + b.halfH + 6 - Math.abs(dy);
         if (ox <= 0 || oy <= 0) continue;
-        const share = b.maxHp / (a.maxHp + b.maxHp);
-        const axis = ox < oy ? "x" : "y";
-        const push = Math.min(3, 0.2 + 0.3 * Math.min(ox, oy)) * ((axis === "x" ? dx : dy) < 0 ? -1 : 1);
-        a[axis] -= push * share;
-        b[axis] += push * (1 - share);
+        const share = b.mass / (a.mass + b.mass), axis = ox < oy ? "x" : "y", v = "v" + axis;
+        const side = (axis === "x" ? dx : dy) < 0 ? -1 : 1, deep = Math.min(ox, oy);
+        const push = side * (0.012 * Math.min(deep, 12) + 0.2 * Math.max(0, side * (a[v] - b[v])));
+        a[v] -= push * share;
+        b[v] += push * (1 - share);
+        // Real contact: hulls are solid
+        const solid = side * Math.min(1, 0.15 * Math.max(0, deep - 6));
+        a[axis] -= solid * share;
+        b[axis] += solid * (1 - share);
       }
     });
   }
+
 
   missingUpgrades() {
     // Upgrades the player lacks for this wave and that are not already on their way.
@@ -1147,20 +1404,117 @@ class Game {
     // Cluster breaks with sparks and a small ring, the pieces fly apart
     remove(this.enemies, e);
     this.enemies.push(...e.split());
-    for (let i = 0; i < 10 * e.level; i++) this.particles.push(new Particle(e.x, e.y, 2 + 0.5 * e.level, 24, 2));
-    this.rings.push(new Ring(e.x, e.y, 0.5 * e.level));
+    const force = uniform(0.6, 1.4);
+    this.sparks(e, 10 * e.level * force, (2 + 0.5 * e.level) * force, 24, 2);
+    this.rings.push(new Ring(e.x, e.y, 0.5 * e.level * uniform(0.7, 1.3)));
+    if (e.shield) this.tearShield(e);
   }
 
-  explode(x, y, big = false) {
-    // Pixel debris + shockwave ring
-    if (big) {
-      for (let i = 0; i < 22; i++) this.particles.push(new Particle(x, y, 4.0, 40, 3));
-      this.rings.push(new Ring(x, y, 2));
-      this.rings.push(new Ring(x, y, 1));
-    } else {
-      for (let i = 0; i < 10; i++) this.particles.push(new Particle(x, y, 3.0, 30, 2));
-      this.rings.push(new Ring(x, y, 1));
+  sparks(e, n, speed, life, size) {
+    const [vx, vy] = this.drift(e);
+    for (let i = 0; i < n; i++) {
+      const p = new Particle(e.x, e.y, speed, life, size);
+      p.dx += vx;
+      p.dy += vy;
+      this.particles.push(p);
     }
+  }
+
+  drift(e) {
+    // Velocity of the debris: the shots that destroyed the ship outweigh most of its own momentum
+    // and throw it away from the player, the lighter the faster
+    const dx = e.x - this.playerX, dy = e.y - this.playerY, d = Math.hypot(dx, dy) || 1, v = BLAST / e.mass ** 0.15;
+    return [0.3 * e.vx + v * dx / d, 0.3 * e.vy + v * dy / d];
+  }
+
+  shatter(e, pieces, { speed, spin, life }, width = 1, burst = false) {
+    // The pieces fly apart from their common center, which drifts away from the player
+    const [vx, vy] = this.drift(e);
+    const kicks = pieces.map((pts) => {
+      const [cx, cy] = center(pts), v = speed * uniform(0.5, 1.5), a = Math.atan2(cy, cx) + uniform(-0.4, 0.4);
+      return [v * Math.cos(a), v * Math.sin(a)];
+    });
+    const [mx, my] = center(kicks);
+    pieces.forEach((pts, i) => this.particles.push(new Shard(e.x, e.y, rotate(pts, e.tilt),
+      vx + kicks[i][0] - mx, vy + kicks[i][1] - my, uniform(-spin, spin), Math.round(life * uniform(0.7, 1.3)), width, burst)));
+  }
+
+  tearShield(e) {
+    // The shield rips into pieces and discharges
+    const step = Math.ceil(e.shield.length / randint(6, 10));
+    const pieces = e.shield.filter((_, i) => i % step === 0);
+    this.shatter(e, edges(pieces), { speed: 1.1, spin: 0.06, life: 40 }, 0.5);
+    for (let i = randint(2, 4); i > 0; i--) this.particles.push(new Bolt(e.x, e.y, e.halfW + uniform(8, 22)));
+  }
+
+  destroy(e, big = false) {
+    // A ship breaks into its own lines. How it breaks is random: into its edges, into two halves,
+    // or it tumbles on and bursts a moment later. Squares are made of pixels: they crumble to dust,
+    // at once, after breaking into four smaller squares, or after tumbling on.
+    remove(this.enemies, e);
+    if (e.etype === "control") {
+      this.finale = { e, t: FINALE, links: this.enemies.filter((o) => PLANS[o.etype] && o.level < 3 && o.y > 0) };
+      return;
+    }
+    const hull = HULLS[e.etype], wreck = WRECKS[e.etype], force = uniform(0.7, 1.4) * (big ? 1.5 : 1);
+    const kind = randint(0, big ? 1 : 2), square = e.etype === "drone", apart = { ...wreck, speed: wreck.speed * force };
+    if (e.shield) this.tearShield(e);
+    if (kind === 2) {
+      this.shatter(e, [hull], { ...wreck, spin: 3 * wreck.spin, life: 20 }, 1, square ? "dust" : "blast");
+      return;
+    }
+    if (!square) this.shatter(e, kind ? halves(hull) : edges(hull), apart);
+    else if (kind) this.shatter(e, quarters(hull), apart, 1, "dust");
+    else this.crumble(e.x, e.y, rotate(hull, e.tilt), this.drift(e), force);
+    if (big) this.explode(e.x, e.y, true, this.drift(e));
+    else {
+      if (!square) this.sparks(e, randint(3, 10), 2.5 * force, 28, 2);
+      if (Math.random() < 0.6) this.rings.push(new Ring(e.x, e.y, uniform(0.5, 1.2)));
+    }
+  }
+
+  crumble(x, y, [a, b, , d], [vx, vy], force = 1) {
+    // A square turns into pixel dust. Most grains stay together at first and keep its shape,
+    // the loose ones are blown ahead. On average the dust keeps the speed of the square.
+    const n = Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]));
+    for (let i = 0; i < n * n; i++) {
+      const s = (i % n + 0.5) / n, t = (Math.floor(i / n) + 0.5) / n, loose = Math.random() ** 2;
+      const p = new Particle(x + a[0] + s * (b[0] - a[0]) + t * (d[0] - a[0]), y + a[1] + s * (b[1] - a[1]) + t * (d[1] - a[1]), 2, 90, 1);
+      p.dx = (0.6 + 1.2 * loose) * vx + force * loose * p.dx;
+      p.dy = (0.6 + 1.2 * loose) * vy + force * loose * p.dy;
+      p.size = uniform(1, 1 + n / 2);   // some coarse grains, or the dust gets lost among the stars
+      this.particles.push(p);
+    }
+  }
+
+  updateFinale() {
+    // A destroyed control ship burns with small explosions all over, then blows up
+    if (!this.finale) return;
+    const { e } = this.finale;
+    this.finale.t -= 1;
+    if (this.finale.t > 0) {
+      if (Math.random() < 0.16) this.explode(e.x + uniform(-18, 18), e.y + uniform(-18, 18));
+      if (Math.random() < 0.2) this.particles.push(new Bolt(e.x, e.y, uniform(28, 45)));
+      return;
+    }
+    const antennas = [1, 3, 5, 7].map((k) => [7, 18].map((r) => [r * Math.cos(k * Math.PI / 4), r * Math.sin(k * Math.PI / 4)]));
+    this.shatter(e, [...(Math.random() < 0.5 ? edges : halves)(HULLS.control), ...antennas], WRECKS.control);
+    this.tearShield(e);
+    this.sparks(e, 60, 7, 80, 3);
+    for (const size of [5, 3, 1.5].slice(0, randint(2, 3))) this.rings.push(new Ring(e.x, e.y, size * uniform(0.8, 1.2)));
+    this.finale = null;
+  }
+
+  explode(x, y, big = false, [vx, vy] = [0, 0]) {
+    // Pixel debris + shockwave ring
+    for (let i = big ? 22 : 10; i > 0; i--) {
+      const p = big ? new Particle(x, y, 4.0, 40, 3) : new Particle(x, y, 3.0, 30, 2);
+      p.dx += vx;
+      p.dy += vy;
+      this.particles.push(p);
+    }
+    if (big) this.rings.push(new Ring(x, y, 2));
+    this.rings.push(new Ring(x, y, 1));
   }
 
   draw() {
@@ -1180,9 +1534,13 @@ class Game {
       rect(Math.trunc(star.x), Math.trunc(star.y), star.size, star.size, gray(150 - star.speed * 30));
     }
     for (const r of this.rings) drawRing(r);
-    for (const p of this.particles) drawParticle(p);
+    for (const p of this.particles) {
+      if (p.pts) drawShard(p);
+      else if (p.to) drawLightning([p.x, p.y], [p.x + p.to[0], p.y + p.to[1]], 1, this.frame);
+      else drawParticle(p);
+    }
     for (const p of this.powerups) drawPowerup(p.x, p.y, this.frame);
-    for (const b of this.bullets) drawBullet(b.x, b.y, b.kind, this.frame);
+    for (const b of this.bullets) drawBullet(b, this.frame);
     if (this.order) {
       // Radio links of the control ship: they flicker, and light up for the ships it sends to attack
       const { control, signal } = this.order;
@@ -1192,11 +1550,22 @@ class Game {
         else if ((this.frame + i * 13) % 80 < 6) line(control.x, control.y, e.x, e.y, gray(70), 0.5);
       });
     }
+    if (this.finale) {
+      // The burning control ship trembles, its radio links tear in the middle and shrink back
+      const { e, t, links } = this.finale, left = t / FINALE;
+      links.forEach((o, i) => {
+        if (o.hp <= 0 || (this.frame * 7 + i * 13) % 10 > 6) return;
+        for (const [a, b] of [[e, o], [o, e]]) {
+          line(a.x, a.y, a.x + (b.x - a.x) * left / 2, a.y + (b.y - a.y) * left / 2, gray(60 + 140 * left), 0.5);
+        }
+      });
+      drawControl(e.x + 2 * Math.sin(this.frame * 2.1), e.y + 2 * Math.cos(this.frame * 2.9), this.frame * 4);
+    }
     for (const e of this.enemies) drawEnemy(e, this.frame);
 
     if (!this.gameOver) {
-      for (const { x, y } of this.ships()) drawPlayer(x, y, this.playerInvincible > 0);
-      drawEnergy(this.playerX, this.playerY, this.energy / ENERGY_MAX);
+      for (const { x, y } of this.ships()) drawPlayer(x, y, this.playerInvincible > 0, this.playerTilt);
+      drawEnergy(this.playerX, this.playerY, this.energy / ENERGY_MAX, this.playerTilt);
     }
 
     // HUD
